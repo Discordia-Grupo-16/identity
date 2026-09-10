@@ -1,0 +1,80 @@
+from collections.abc import Generator
+from urllib.parse import urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session, SQLModel, create_engine, text
+
+from app.core.config import get_settings
+from app.core.database import get_session
+from app.main import app
+from app.models import *
+
+settings = get_settings()
+
+TEST_DB_NAME = f"{settings.DATABASE_NAME}_test"
+TEST_DB_URL = (
+    f"postgresql+psycopg://{settings.DATABASE_USER}:{settings.DATABASE_PASSWORD}@"
+    f"{settings.DATABASE_HOST}:{settings.DATABASE_PORT}/{TEST_DB_NAME}"
+)
+
+
+def ensure_test_db_exists() -> None:
+    """Dynamically create test database if it does not exist."""
+    admin_url = urlsplit(settings.database_url)._replace(path="/postgres").geturl()
+
+    admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    with admin_engine.connect() as conn:
+        exists = conn.execute(
+            text(f"SELECT 1 FROM pg_database WHERE datname = '{TEST_DB_NAME}'")
+        ).scalar()
+        if not exists:
+            conn.execute(text(f'CREATE DATABASE "{TEST_DB_NAME}"'))
+    admin_engine.dispose()
+
+
+# Engine targeting exclusively the PostgreSQL test database
+test_engine = create_engine(TEST_DB_URL, pool_pre_ping=True)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_test_db() -> Generator[None, None, None]:
+    """Create test database and table schema for the test session."""
+    ensure_test_db_exists()
+    SQLModel.metadata.drop_all(test_engine)
+    SQLModel.metadata.create_all(test_engine)
+    yield
+    SQLModel.metadata.drop_all(test_engine)
+    test_engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def clean_db() -> Generator[None, None, None]:
+    """Ensure total test isolation by truncating all tables after each test."""
+    yield
+    if SQLModel.metadata.tables:
+        table_names = ", ".join(f'"{t.name}"' for t in SQLModel.metadata.sorted_tables)
+        with test_engine.connect() as conn:
+            conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
+            conn.commit()
+
+
+@pytest.fixture(name="session")
+def session_fixture() -> Generator[Session, None, None]:
+    """Provide an independent database session for preparing data or assertions in tests."""
+    with Session(test_engine) as session:
+        yield session
+
+
+@pytest.fixture(name="client")
+def client_fixture() -> Generator[TestClient, None, None]:
+    """Provide a decoupled TestClient where each HTTP request manages its own session lifecycle."""
+
+    def get_session_override() -> Generator[Session, None, None]:
+        with Session(test_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = get_session_override
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()

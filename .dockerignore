@@ -1,0 +1,9 @@
+.venv
+.git
+.agents
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.ruff_cache
