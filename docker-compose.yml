@@ -1,5 +1,5 @@
 services:
-  db:
+  identity-db:
     image: postgres:16-alpine
     container_name: identity_postgres
     restart: unless-stopped
@@ -19,7 +19,7 @@ services:
       timeout: 3s
       retries: 5
 
-  app:
+  identity-service:
     build:
       context: .
       dockerfile: Dockerfile
@@ -28,13 +28,13 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_HOST=db
+      - DATABASE_HOST=identity-db
     ports:
       - "${PORT:-8080}:8080"
     volumes:
       - .:/app
     depends_on:
-      db:
+      identity-db:
         condition: service_healthy
 
 volumes:
