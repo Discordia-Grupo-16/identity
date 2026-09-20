@@ -1,5 +1,6 @@
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
+from app.domains.users.router import router as users_router
 from app.domains.users.schemas import (
     AuthResult,
     RegisterUserRequest,
@@ -16,4 +17,5 @@ __all__ = [
     "UserRepository",
     "UserResponse",
     "UserService",
+    "users_router",
 ]
