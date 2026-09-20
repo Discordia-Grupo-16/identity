@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlmodel import select
 
 from app.core.database import SessionDep
-from app.schemas.monitoring import LivenessResponse, ReadinessResponse
+from app.domains.monitoring.schemas import LivenessResponse, ReadinessResponse
 
 router = APIRouter(tags=["monitoring"])
 
