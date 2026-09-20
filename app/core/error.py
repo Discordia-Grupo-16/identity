@@ -65,6 +65,20 @@ def problem_json_response(
     )
 
 
+HTTP_STATUS_TITLES_ES: dict[int, str] = {
+    status.HTTP_400_BAD_REQUEST: "Petición incorrecta",
+    status.HTTP_401_UNAUTHORIZED: "No autenticado",
+    status.HTTP_403_FORBIDDEN: "Acceso denegado",
+    status.HTTP_404_NOT_FOUND: "No encontrado",
+    status.HTTP_405_METHOD_NOT_ALLOWED: "Método no permitido",
+    status.HTTP_409_CONFLICT: "Conflicto",
+    status.HTTP_422_UNPROCESSABLE_ENTITY: "Error de validación",
+    status.HTTP_500_INTERNAL_SERVER_ERROR: "Error interno del servidor",
+    status.HTTP_502_BAD_GATEWAY: "Puerta de enlace incorrecta",
+    status.HTTP_503_SERVICE_UNAVAILABLE: "Servicio no disponible",
+}
+
+
 def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProblemException)
     async def problem_exception_handler(
@@ -87,14 +101,14 @@ def setup_exception_handlers(app: FastAPI) -> None:
         if errors:
             first_err = errors[0]
             loc = " -> ".join(str(item) for item in first_err.get("loc", []))
-            msg = first_err.get("msg", "Invalid request")
+            msg = first_err.get("msg", "Petición inválida")
             detail = f"{loc}: {msg}" if loc else msg
         else:
-            detail = "Invalid request payload."
+            detail = "La petición contiene errores de validación."
 
         return problem_json_response(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            title="Bad Request",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            title="Error de validación",
             detail=detail,
             instance=request.url.path,
         )
@@ -103,15 +117,21 @@ def setup_exception_handlers(app: FastAPI) -> None:
     async def http_exception_handler(
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
-        try:
-            title = HTTPStatus(exc.status_code).phrase
-        except ValueError:
-            title = "HTTP Error"
+        title = HTTP_STATUS_TITLES_ES.get(exc.status_code)
+        if not title:
+            try:
+                title = HTTPStatus(exc.status_code).phrase
+            except ValueError:
+                title = "Error HTTP"
+
+        detail = str(exc.detail)
+        if detail == "Not Found":
+            detail = "El recurso solicitado no fue encontrado."
 
         return problem_json_response(
             status_code=exc.status_code,
             title=title,
-            detail=str(exc.detail),
+            detail=detail,
             instance=request.url.path,
             headers=exc.headers,
         )
@@ -123,7 +143,7 @@ def setup_exception_handlers(app: FastAPI) -> None:
         logger.exception("Unhandled server error processing request: %s", exc)
         return problem_json_response(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            title="Internal Server Error",
-            detail="An unexpected error occurred. Please try again later.",
+            title="Error interno del servidor",
+            detail="Ocurrió un error inesperado en el servidor. Intente nuevamente más tarde.",
             instance=request.url.path,
         )
