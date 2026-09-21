@@ -7,8 +7,9 @@ from sqlmodel import Session, SQLModel, create_engine, text
 
 from app.core.config import get_settings
 from app.core.database import get_session
+from app.domains.monitoring.models import *
+from app.domains.users.models import *
 from app.main import app
-from app.domains.monitoring.models import *  # noqa: F403
 
 settings = get_settings()
 

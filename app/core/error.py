@@ -1,6 +1,6 @@
 import logging
 from http import HTTPStatus
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -65,6 +65,86 @@ def problem_json_response(
     )
 
 
+def problem_response_spec(description: str) -> dict[str, Any]:
+    """Generate OpenAPI response specification for RFC 7807 problem+json media type."""
+    return {
+        "description": description,
+        "content": {
+            "application/problem+json": {
+                "schema": ErrorResponse.model_json_schema(),
+            }
+        },
+    }
+
+
+HTTP_STATUS_TITLES_ES: dict[int, str] = {
+    status.HTTP_400_BAD_REQUEST: "Petición incorrecta",
+    status.HTTP_401_UNAUTHORIZED: "No autenticado",
+    status.HTTP_403_FORBIDDEN: "Acceso denegado",
+    status.HTTP_404_NOT_FOUND: "No encontrado",
+    status.HTTP_405_METHOD_NOT_ALLOWED: "Método no permitido",
+    status.HTTP_409_CONFLICT: "Conflicto",
+    status.HTTP_422_UNPROCESSABLE_ENTITY: "Error de validación",
+    status.HTTP_500_INTERNAL_SERVER_ERROR: "Error interno del servidor",
+    status.HTTP_502_BAD_GATEWAY: "Puerta de enlace incorrecta",
+    status.HTTP_503_SERVICE_UNAVAILABLE: "Servicio no disponible",
+}
+
+
+def format_pydantic_error(err: dict[str, Any]) -> str:
+    """Format a Pydantic validation error into a clean, human-readable Spanish message."""
+    err_type = str(err.get("type", ""))
+    msg = str(err.get("msg", "")).strip()
+    loc = err.get("loc", ())
+    field = str(loc[-1]) if loc else ""
+    ctx = err.get("ctx", {}) or {}
+
+    # Si es un ValueError lanzado por un validador de dominio, remover el prefijo técnico
+    if msg.startswith("Value error, "):
+        clean_msg = msg.removeprefix("Value error, ").strip()
+        if field and field != "body" and field.lower() not in clean_msg.lower():
+            return f"El campo '{field}': {clean_msg}"
+        return clean_msg
+
+    # Traducción de tipos de error estándar de Pydantic v2
+    if err_type == "missing":
+        return f"El campo '{field}' es obligatorio." if field else "Falta un campo obligatorio."
+
+    if err_type == "string_too_short":
+        min_len = ctx.get("min_length")
+        if min_len is not None:
+            return f"El campo '{field}' debe tener al menos {min_len} caracteres."
+        return f"El campo '{field}' es demasiado corto."
+
+    if err_type == "string_too_long":
+        max_len = ctx.get("max_length")
+        if max_len is not None:
+            return f"El campo '{field}' no puede superar los {max_len} caracteres."
+        return f"El campo '{field}' es demasiado largo."
+
+    if "email" in err_type or "email" in msg.lower():
+        return f"El campo '{field}' no tiene un formato de correo electrónico válido."
+
+    if err_type == "greater_than_equal":
+        ge = ctx.get("ge")
+        return f"El campo '{field}' debe ser mayor o igual a {ge}."
+
+    if err_type == "less_than_equal":
+        le = ctx.get("le")
+        return f"El campo '{field}' debe ser menor o igual a {le}."
+
+    if err_type in ("int_parsing", "int_type"):
+        return f"El campo '{field}' debe ser un número entero."
+
+    if err_type in ("bool_parsing", "bool_type"):
+        return f"El campo '{field}' debe ser un valor booleano."
+
+    # Fallback genérico limpio
+    if field and field != "body":
+        return f"El campo '{field}': {msg}"
+    return msg or "La petición contiene errores de validación."
+
+
 def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProblemException)
     async def problem_exception_handler(
@@ -82,19 +162,15 @@ def setup_exception_handlers(app: FastAPI) -> None:
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        # Format the first validation error into the detail string
         errors = exc.errors()
         if errors:
-            first_err = errors[0]
-            loc = " -> ".join(str(item) for item in first_err.get("loc", []))
-            msg = first_err.get("msg", "Invalid request")
-            detail = f"{loc}: {msg}" if loc else msg
+            detail = format_pydantic_error(errors[0])
         else:
-            detail = "Invalid request payload."
+            detail = "La petición contiene errores de validación."
 
         return problem_json_response(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            title="Bad Request",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            title="Error de validación",
             detail=detail,
             instance=request.url.path,
         )
@@ -103,15 +179,21 @@ def setup_exception_handlers(app: FastAPI) -> None:
     async def http_exception_handler(
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
-        try:
-            title = HTTPStatus(exc.status_code).phrase
-        except ValueError:
-            title = "HTTP Error"
+        title = HTTP_STATUS_TITLES_ES.get(exc.status_code)
+        if not title:
+            try:
+                title = HTTPStatus(exc.status_code).phrase
+            except ValueError:
+                title = "Error HTTP"
+
+        detail = str(exc.detail)
+        if detail == "Not Found":
+            detail = "El recurso solicitado no fue encontrado."
 
         return problem_json_response(
             status_code=exc.status_code,
             title=title,
-            detail=str(exc.detail),
+            detail=detail,
             instance=request.url.path,
             headers=exc.headers,
         )
@@ -123,7 +205,7 @@ def setup_exception_handlers(app: FastAPI) -> None:
         logger.exception("Unhandled server error processing request: %s", exc)
         return problem_json_response(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            title="Internal Server Error",
-            detail="An unexpected error occurred. Please try again later.",
+            title="Error interno del servidor",
+            detail="Ocurrió un error inesperado en el servidor. Intente nuevamente más tarde.",
             instance=request.url.path,
         )

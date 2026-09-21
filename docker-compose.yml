@@ -30,7 +30,7 @@ services:
     environment:
       - DATABASE_HOST=identity-db
     ports:
-      - "${PORT:-8080}:8080"
+      - "${PORT:-8001}:${PORT:-8001}"
     volumes:
       - .:/app
     depends_on:

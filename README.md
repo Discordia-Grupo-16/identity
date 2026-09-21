@@ -22,8 +22,8 @@ Levantar la base de datos y la aplicación:
 docker compose up --build
 ```
 
-La API quedará disponible en `http://localhost:8080`.
-La documentación interactiva se encuentra en `http://localhost:8080/docs`.
+La API quedará disponible en `http://localhost:8001`.
+La documentación interactiva se encuentra en `http://localhost:8001/docs`.
 
 Para correr en segundo plano:
 
@@ -36,13 +36,13 @@ docker compose up -d
 Aplicar las migraciones a la base de datos:
 
 ```bash
-docker compose run --rm app alembic upgrade head
+docker compose run --rm identity-service alembic upgrade head
 ```
 
 Crear una nueva migración:
 
 ```bash
-docker compose run --rm app alembic revision --autogenerate -m "descripcion"
+docker compose run --rm identity-service alembic revision --autogenerate -m "descripcion"
 ```
 
 ## Tests
@@ -50,7 +50,7 @@ docker compose run --rm app alembic revision --autogenerate -m "descripcion"
 Ejecutar la suite de pruebas:
 
 ```bash
-docker compose run --rm app pytest tests/ -v
+docker compose run --rm identity-service pytest tests/ -v
 ```
 
 ## Linter
@@ -58,5 +58,5 @@ docker compose run --rm app pytest tests/ -v
 Ejecutar el chequeo de código:
 
 ```bash
-docker compose run --rm app ruff check .
+docker compose run --rm identity-service ruff check .
 ```
