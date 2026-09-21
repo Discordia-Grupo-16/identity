@@ -91,6 +91,60 @@ HTTP_STATUS_TITLES_ES: dict[int, str] = {
 }
 
 
+def format_pydantic_error(err: dict[str, Any]) -> str:
+    """Format a Pydantic validation error into a clean, human-readable Spanish message."""
+    err_type = str(err.get("type", ""))
+    msg = str(err.get("msg", "")).strip()
+    loc = err.get("loc", ())
+    field = str(loc[-1]) if loc else ""
+    ctx = err.get("ctx", {}) or {}
+
+    # Si es un ValueError lanzado por un validador de dominio, remover el prefijo técnico
+    if msg.startswith("Value error, "):
+        clean_msg = msg.removeprefix("Value error, ").strip()
+        if field and field != "body" and field.lower() not in clean_msg.lower():
+            return f"El campo '{field}': {clean_msg}"
+        return clean_msg
+
+    # Traducción de tipos de error estándar de Pydantic v2
+    if err_type == "missing":
+        return f"El campo '{field}' es obligatorio." if field else "Falta un campo obligatorio."
+
+    if err_type == "string_too_short":
+        min_len = ctx.get("min_length")
+        if min_len is not None:
+            return f"El campo '{field}' debe tener al menos {min_len} caracteres."
+        return f"El campo '{field}' es demasiado corto."
+
+    if err_type == "string_too_long":
+        max_len = ctx.get("max_length")
+        if max_len is not None:
+            return f"El campo '{field}' no puede superar los {max_len} caracteres."
+        return f"El campo '{field}' es demasiado largo."
+
+    if "email" in err_type or "email" in msg.lower():
+        return f"El campo '{field}' no tiene un formato de correo electrónico válido."
+
+    if err_type == "greater_than_equal":
+        ge = ctx.get("ge")
+        return f"El campo '{field}' debe ser mayor o igual a {ge}."
+
+    if err_type == "less_than_equal":
+        le = ctx.get("le")
+        return f"El campo '{field}' debe ser menor o igual a {le}."
+
+    if err_type in ("int_parsing", "int_type"):
+        return f"El campo '{field}' debe ser un número entero."
+
+    if err_type in ("bool_parsing", "bool_type"):
+        return f"El campo '{field}' debe ser un valor booleano."
+
+    # Fallback genérico limpio
+    if field and field != "body":
+        return f"El campo '{field}': {msg}"
+    return msg or "La petición contiene errores de validación."
+
+
 def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProblemException)
     async def problem_exception_handler(
@@ -108,13 +162,9 @@ def setup_exception_handlers(app: FastAPI) -> None:
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        # Format the first validation error into the detail string
         errors = exc.errors()
         if errors:
-            first_err = errors[0]
-            loc = " -> ".join(str(item) for item in first_err.get("loc", []))
-            msg = first_err.get("msg", "Petición inválida")
-            detail = f"{loc}: {msg}" if loc else msg
+            detail = format_pydantic_error(errors[0])
         else:
             detail = "La petición contiene errores de validación."
 

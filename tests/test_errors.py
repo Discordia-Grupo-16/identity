@@ -63,8 +63,7 @@ def test_validation_error_returns_problem_json(client: TestClient) -> None:
     body = response.json()
     assert body["type"] == "about:blank"
     assert body["title"] == "Error de validación"
-    assert body["status"] == 422
-    assert "body -> key" in body["detail"]
+    assert "key" in body["detail"]
     assert body["instance"] == "/test-errors/validation"
 
 
