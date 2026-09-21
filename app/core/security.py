@@ -53,7 +53,9 @@ def create_access_token(
         "iat": now,
         "exp": exp,
     }
-    token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    token = jwt.encode(
+        payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+    )
     return token, expires_in
 
 
@@ -87,4 +89,6 @@ def create_refresh_token(user_id: uuid.UUID | str) -> str:
         "iat": now,
         "exp": exp,
     }
-    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(
+        payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+    )

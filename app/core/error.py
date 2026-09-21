@@ -1,6 +1,6 @@
 import logging
 from http import HTTPStatus
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -63,6 +63,18 @@ def problem_json_response(
         media_type="application/problem+json",
         headers=headers,
     )
+
+
+def problem_response_spec(description: str) -> dict[str, Any]:
+    """Generate OpenAPI response specification for RFC 7807 problem+json media type."""
+    return {
+        "description": description,
+        "content": {
+            "application/problem+json": {
+                "schema": ErrorResponse.model_json_schema(),
+            }
+        },
+    }
 
 
 HTTP_STATUS_TITLES_ES: dict[int, str] = {

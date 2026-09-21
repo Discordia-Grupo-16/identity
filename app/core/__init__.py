@@ -4,6 +4,7 @@ from app.core.error import (
     ErrorResponse,
     ProblemException,
     problem_json_response,
+    problem_response_spec,
     setup_exception_handlers,
 )
 from app.core.logging import logger, setup_logging
@@ -29,6 +30,7 @@ __all__ = [
     "get_settings",
     "logger",
     "problem_json_response",
+    "problem_response_spec",
     "setup_exception_handlers",
     "setup_logging",
     "verify_password",

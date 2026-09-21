@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from app.core.error import ProblemException
+from app.core.error import ProblemException, problem_response_spec
 from app.main import app
 
 error_test_router = APIRouter(prefix="/test-errors")
@@ -83,3 +83,12 @@ def test_unhandled_exception_returns_500_problem_json() -> None:
             == "Ocurrió un error inesperado en el servidor. Intente nuevamente más tarde."
         )
         assert body["instance"] == "/test-errors/unhandled"
+
+
+def test_problem_response_spec() -> None:
+    """Verify that problem_response_spec returns OpenAPI structure for problem+json."""
+    spec = problem_response_spec("Test description")
+    assert spec["description"] == "Test description"
+    assert "application/problem+json" in spec["content"]
+    schema = spec["content"]["application/problem+json"]["schema"]
+    assert schema["title"] == "ErrorResponse"

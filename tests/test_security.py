@@ -43,7 +43,9 @@ def test_create_access_token_with_custom_expires_delta():
     role = "staff"
     delta = timedelta(minutes=5)
 
-    token, expires_in = create_access_token(user_id=user_id, role=role, expires_delta=delta)
+    token, expires_in = create_access_token(
+        user_id=user_id, role=role, expires_delta=delta
+    )
     assert expires_in == 300
 
     payload = decode_access_token(token)
