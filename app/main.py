@@ -31,6 +31,7 @@ setup_exception_handlers(app)
 # Router registration
 app.include_router(monitoring_router)
 app.include_router(users_router)
+app.include_router(users_router, prefix="/api/v1")
 
 if __name__ == "__main__":
     import uvicorn
