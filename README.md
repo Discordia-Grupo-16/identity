@@ -22,8 +22,8 @@ Levantar la base de datos y la aplicación:
 docker compose up --build
 ```
 
-La API quedará disponible en `http://localhost:8080`.
-La documentación interactiva se encuentra en `http://localhost:8080/docs`.
+La API quedará disponible en `http://localhost:8001`.
+La documentación interactiva se encuentra en `http://localhost:8001/docs`.
 
 Para correr en segundo plano:
 
