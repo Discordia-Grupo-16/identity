@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from app.core.error import setup_exception_handlers
 from app.core.logging import logger, setup_logging
-from app.routers.monitoring import router as monitoring_router
+from app.domains.monitoring.router import router as monitoring_router
 
 
 @asynccontextmanager
