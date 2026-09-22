@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from app.core.error import setup_exception_handlers
 from app.core.logging import logger, setup_logging
 from app.domains.monitoring.router import router as monitoring_router
+from app.domains.sessions.router import router as sessions_router
 from app.domains.users.router import router as users_router
 
 
@@ -31,6 +32,7 @@ setup_exception_handlers(app)
 # Router registration
 app.include_router(monitoring_router)
 app.include_router(users_router)
+app.include_router(sessions_router)
 
 if __name__ == "__main__":
     import uvicorn

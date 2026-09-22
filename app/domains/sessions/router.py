@@ -1,0 +1,127 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Response, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.core.database import SessionDep
+from app.core.error import ProblemException, problem_response_spec
+from app.domains.sessions.repositories import SessionRepository
+from app.domains.sessions.schemas import (
+    LoginRequest,
+    RefreshSessionRequest,
+    SessionResponse,
+)
+from app.domains.sessions.services import SessionService
+from app.domains.users.repositories import UserRepository
+
+router = APIRouter(prefix="/sessions", tags=["Sessions"])
+
+bearer_scheme = HTTPBearer(auto_error=False, scheme_name="bearerAuth")
+
+
+def get_session_service(session: SessionDep) -> SessionService:
+    session_repo = SessionRepository(session)
+    user_repo = UserRepository(session)
+    return SessionService(
+        session_repository=session_repo,
+        user_repository=user_repo,
+    )
+
+
+SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
+
+
+@router.post(
+    "",
+    response_model=SessionResponse,
+    status_code=status.HTTP_200_OK,
+    operation_id="login",
+    summary="Iniciar sesión con email y contraseña",
+    description=(
+        "CA1 (éxito), CA2 (contraseña incorrecta) y CA3 (email no registrado) "
+        "de la historia 'Login con email y contraseña'. CA2 y CA3 devuelven la "
+        "misma respuesta genérica para no revelar cuál campo es incorrecto."
+    ),
+    responses={
+        status.HTTP_200_OK: {
+            "description": "Login exitoso. Devuelve access y refresh token.",
+        },
+        status.HTTP_401_UNAUTHORIZED: problem_response_spec(
+            "Credenciales inválidas (email no registrado o contraseña incorrecta). "
+            "El mensaje es idéntico en ambos casos (CA2, CA3)."
+        ),
+        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "Datos de entrada inválidos"
+        ),
+    },
+)
+def login(
+    body: LoginRequest,
+    service: SessionServiceDep,
+) -> SessionResponse:
+    auth_result = service.login(body)
+    return SessionResponse(data=auth_result)
+
+
+@router.delete(
+    "",
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="logout",
+    summary="Cerrar sesión",
+    description=(
+        "CA5 de 'Login con email y contraseña': invalida la sesión actual. "
+        "El token usado en esta llamada no debe poder reutilizarse después."
+    ),
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            "description": "Sesión invalidada exitosamente.",
+        },
+        status.HTTP_401_UNAUTHORIZED: problem_response_spec(
+            "No hay sesión activa o el token ya es inválido."
+        ),
+    },
+)
+def logout(
+    service: SessionServiceDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
+) -> Response:
+    if credentials is None or not credentials.credentials:
+        raise ProblemException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            title="Sesión inválida",
+            detail="No hay sesión activa o el token ya es inválido",
+        )
+
+    service.logout(credentials.credentials)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/refresh",
+    response_model=SessionResponse,
+    status_code=status.HTTP_200_OK,
+    operation_id="refreshSession",
+    summary="Renovar el access token sin re-autenticación",
+    description=(
+        "CA4 de 'Login con email y contraseña': permite conservar la acción "
+        "pendiente cuando el access token expiró pero la sesión (refresh "
+        "token) sigue siendo válida."
+    ),
+    responses={
+        status.HTTP_200_OK: {
+            "description": "Nuevo access token emitido.",
+        },
+        status.HTTP_401_UNAUTHORIZED: problem_response_spec(
+            "Refresh token inválido, expirado o revocado (sesión expirada, redirige a login)."
+        ),
+        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "Datos de entrada inválidos"
+        ),
+    },
+)
+def refresh_session(
+    body: RefreshSessionRequest,
+    service: SessionServiceDep,
+) -> SessionResponse:
+    auth_result = service.refresh_session(body)
+    return SessionResponse(data=auth_result)
