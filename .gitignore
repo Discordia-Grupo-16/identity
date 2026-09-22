@@ -9,14 +9,18 @@ venv/
 ENV/
 env/
 
-# Environment variables
+# Environment variables & Secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*credentials*.json
 
 # Testing & Coverage
 .pytest_cache/
 .coverage
+coverage.xml
 htmlcov/
 .tox/
 
