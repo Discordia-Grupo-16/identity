@@ -16,3 +16,16 @@ jobs:
     with:
       test-db-name: identity_test
       coverage-threshold: 70
+      extra-env: |
+        ENVIRONMENT=test
+        HOST=0.0.0.0
+        PORT=8001
+        DATABASE_HOST=localhost
+        DATABASE_PORT=5432
+        DATABASE_NAME=identity_test
+        DATABASE_USER=postgres
+        DATABASE_PASSWORD=postgres
+        JWT_SECRET_KEY=ci-test-not-a-real-secret
+        JWT_ALGORITHM=HS256
+        ACCESS_TOKEN_EXPIRE_MINUTES=15
+        REFRESH_TOKEN_EXPIRE_DAYS=7
