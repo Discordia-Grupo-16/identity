@@ -20,6 +20,7 @@ from app.domains.sessions.schemas import (
     RefreshSessionRequest,
     UserResponse,
 )
+from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 
 
@@ -38,18 +39,7 @@ class SessionService:
         self.session_repository = session_repository
         self.user_repository = user_repository
 
-    def login(self, request: LoginRequest) -> AuthResult:
-        normalized_email = str(request.email).lower().strip()
-        user = self.user_repository.get_by_email(normalized_email)
-
-        # CA 2 & CA 3: Same generic error for both non-existent user and wrong password
-        if user is None or not verify_password(request.password, user.hashed_password):
-            raise ProblemException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                title="Credenciales inválidas",
-                detail="El correo electrónico o la contraseña son incorrectos",
-            )
-
+    def create_session_for_user(self, user: User) -> AuthResult:
         settings = get_settings()
         access_jti = str(uuid.uuid4())
         refresh_jti = str(uuid.uuid4())
@@ -90,6 +80,20 @@ class SessionService:
             refreshToken=refresh_token,
             expiresIn=expires_in,
         )
+
+    def login(self, request: LoginRequest) -> AuthResult:
+        normalized_email = str(request.email).lower().strip()
+        user = self.user_repository.get_by_email(normalized_email)
+
+        # CA 2 & CA 3: Same generic error for both non-existent user and wrong password
+        if user is None or not verify_password(request.password, user.hashed_password):
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Credenciales inválidas",
+                detail="El correo electrónico o la contraseña son incorrectos",
+            )
+
+        return self.create_session_for_user(user)
 
     def refresh_session(self, request: RefreshSessionRequest) -> AuthResult:
         refresh_token_str = request.refreshToken.strip()
