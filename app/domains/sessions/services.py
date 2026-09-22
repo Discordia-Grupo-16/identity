@@ -1,0 +1,190 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import status
+
+from app.core.config import get_settings
+from app.core.error import ProblemException
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_token,
+    verify_password,
+)
+from app.domains.sessions.models import UserSession
+from app.domains.sessions.repositories import SessionRepository
+from app.domains.sessions.schemas import (
+    AuthResult,
+    LoginRequest,
+    RefreshSessionRequest,
+    UserResponse,
+)
+from app.domains.users.repositories import UserRepository
+
+
+def _is_expired(expires_at: datetime) -> bool:
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at < datetime.now(timezone.utc)
+
+
+class SessionService:
+    def __init__(
+        self,
+        session_repository: SessionRepository,
+        user_repository: UserRepository,
+    ):
+        self.session_repository = session_repository
+        self.user_repository = user_repository
+
+    def login(self, request: LoginRequest) -> AuthResult:
+        normalized_email = str(request.email).lower().strip()
+        user = self.user_repository.get_by_email(normalized_email)
+
+        # CA 2 & CA 3: Same generic error for both non-existent user and wrong password
+        if user is None or not verify_password(request.password, user.hashed_password):
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Credenciales inválidas",
+                detail="El correo electrónico o la contraseña son incorrectos",
+            )
+
+        settings = get_settings()
+        access_jti = str(uuid.uuid4())
+        refresh_jti = str(uuid.uuid4())
+
+        access_token, expires_in = create_access_token(
+            user_id=user.id,
+            role=user.role,
+            jti=access_jti,
+        )
+        refresh_token = create_refresh_token(user_id=user.id, jti=refresh_jti)
+        rf_hash = hash_token(refresh_token)
+
+        expires_at = datetime.now(timezone.utc) + timedelta(
+            days=settings.REFRESH_TOKEN_EXPIRE_DAYS
+        )
+
+        user_session = UserSession(
+            user_id=user.id,
+            access_token_jti=access_jti,
+            refresh_token_hash=rf_hash,
+            expires_at=expires_at,
+        )
+        self.session_repository.create(user_session)
+
+        user_response = UserResponse(
+            id=user.id,
+            email=user.email,
+            name=user.name,
+            role=user.role,
+            avatarUrl=user.avatar_url,
+            bio=user.bio,
+            createdAt=user.created_at,
+        )
+
+        return AuthResult(
+            user=user_response,
+            accessToken=access_token,
+            refreshToken=refresh_token,
+            expiresIn=expires_in,
+        )
+
+    def refresh_session(self, request: RefreshSessionRequest) -> AuthResult:
+        refresh_token_str = request.refreshToken.strip()
+        payload = decode_token(refresh_token_str)
+        if payload is None or payload.get("token_type") != "refresh":
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Sesión inválida",
+                detail="El token de actualización es inválido o ha expirado",
+            )
+
+        rf_hash = hash_token(refresh_token_str)
+        session = self.session_repository.get_by_refresh_token_hash(rf_hash)
+
+        if session is None or session.is_revoked or _is_expired(session.expires_at):
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Sesión expirada",
+                detail="La sesión ha expirado o ha sido revocada",
+            )
+
+        user = self.user_repository.get_by_id(session.user_id)
+        if user is None:
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Sesión inválida",
+                detail="Usuario no encontrado",
+            )
+
+        settings = get_settings()
+        new_access_jti = str(uuid.uuid4())
+        new_refresh_jti = str(uuid.uuid4())
+
+        new_access_token, expires_in = create_access_token(
+            user_id=user.id,
+            role=user.role,
+            jti=new_access_jti,
+        )
+        new_refresh_token = create_refresh_token(user_id=user.id, jti=new_refresh_jti)
+        new_rf_hash = hash_token(new_refresh_token)
+
+        now = datetime.now(timezone.utc)
+        session.access_token_jti = new_access_jti
+        session.refresh_token_hash = new_rf_hash
+        session.expires_at = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        self.session_repository.update(session)
+
+        user_response = UserResponse(
+            id=user.id,
+            email=user.email,
+            name=user.name,
+            role=user.role,
+            avatarUrl=user.avatar_url,
+            bio=user.bio,
+            createdAt=user.created_at,
+        )
+
+        return AuthResult(
+            user=user_response,
+            accessToken=new_access_token,
+            refreshToken=new_refresh_token,
+            expiresIn=expires_in,
+        )
+
+    def logout(self, bearer_token: str | None) -> None:
+        if not bearer_token:
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Sesión inválida",
+                detail="No hay sesión activa o el token ya es inválido",
+            )
+
+        token = bearer_token.strip()
+        payload = decode_token(token)
+        if payload is None:
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Sesión inválida",
+                detail="No hay sesión activa o el token ya es inválido",
+            )
+
+        jti = payload.get("jti")
+        session = None
+        if jti:
+            session = self.session_repository.get_by_access_token_jti(jti)
+
+        if session is None:
+            rf_hash = hash_token(token)
+            session = self.session_repository.get_by_refresh_token_hash(rf_hash)
+
+        if session is None or session.is_revoked:
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Sesión inválida",
+                detail="No hay sesión activa o el token ya es inválido",
+            )
+
+        self.session_repository.revoke(session)
