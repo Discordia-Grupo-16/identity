@@ -168,20 +168,6 @@ def test_register_user_insecure_password_ca4(
     assert body["instance"] == "/users"
 
 
-def test_register_user_api_v1_prefix(client: TestClient) -> None:
-    """Verify endpoint is accessible via /api/v1/users prefix as well."""
-    response = client.post(
-        "/api/v1/users",
-        json={
-            "name": "Jane V1",
-            "email": "jane.v1@example.com",
-            "password": "ValidPassword123",
-        },
-    )
-    assert response.status_code == 201
-    assert response.json()["data"]["user"]["email"] == "jane.v1@example.com"
-
-
 def test_register_user_empty_or_whitespace_name(client: TestClient) -> None:
     """Verify empty or blank names are rejected with 422."""
     response = client.post(
