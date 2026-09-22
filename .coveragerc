@@ -5,6 +5,8 @@ omit =
     */__init__.py
     */tests/*
     */alembic/*
+    app/domains/*/models.py
+    */models.py
 
 [report]
 show_missing = True

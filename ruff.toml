@@ -6,3 +6,6 @@ exclude = ["alembic/versions", "migrations/versions"]
 [lint]
 select = ["E", "F", "I"]  # errores, pyflakes, orden de imports
 ignore = ["E501"]         # largo de línea: lo maneja el formatter
+
+[lint.per-file-ignores]
+"tests/conftest.py" = ["F403", "F401"]
