@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -21,15 +22,22 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return password_hash.verify(plain_password, hashed_password)
 
 
+def hash_token(token: str) -> str:
+    """Hash a token using SHA-256 for secure database storage."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 def create_access_token(
     user_id: uuid.UUID | str,
     role: str,
     expires_delta: timedelta | None = None,
+    jti: str | None = None,
 ) -> tuple[str, int]:
     """
     Create a signed JWT access token matching the JwtClaims contract:
       - sub: user_id
       - role: user.role
+      - jti: unique token identifier (JWT ID)
       - iat: issuance timestamp
       - exp: expiration timestamp
 
@@ -46,10 +54,12 @@ def create_access_token(
 
     now = int(datetime.now(timezone.utc).timestamp())
     exp = int(expire.timestamp())
+    token_jti = jti or str(uuid.uuid4())
 
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "role": role,
+        "jti": token_jti,
         "iat": now,
         "exp": exp,
     }
@@ -59,8 +69,8 @@ def create_access_token(
     return token, expires_in
 
 
-def decode_access_token(token: str) -> dict[str, Any] | None:
-    """Decode and validate a JWT access token."""
+def decode_token(token: str) -> dict[str, Any] | None:
+    """Decode and validate a signed JWT token."""
     settings = get_settings()
     try:
         payload = jwt.decode(
@@ -73,8 +83,16 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
         return None
 
 
-def create_refresh_token(user_id: uuid.UUID | str) -> str:
-    """Generate a signed refresh token with expiration."""
+def decode_access_token(token: str) -> dict[str, Any] | None:
+    """Decode and validate a JWT access token (alias for decode_token)."""
+    return decode_token(token)
+
+
+def create_refresh_token(
+    user_id: uuid.UUID | str,
+    jti: str | None = None,
+) -> str:
+    """Generate a signed refresh token with expiration and jti."""
     settings = get_settings()
     now = int(datetime.now(timezone.utc).timestamp())
     exp = int(
@@ -83,12 +101,16 @@ def create_refresh_token(user_id: uuid.UUID | str) -> str:
             + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
         ).timestamp()
     )
+    token_jti = jti or str(uuid.uuid4())
+
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "token_type": "refresh",
+        "jti": token_jti,
         "iat": now,
         "exp": exp,
     }
     return jwt.encode(
         payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
     )
+
