@@ -1,0 +1,8 @@
+# Configuración de Ruff para el servicio de Identity
+line-length = 88
+target-version = "py312"
+exclude = ["alembic/versions", "migrations/versions"]
+
+[lint]
+select = ["E", "F", "I"]  # errores, pyflakes, orden de imports
+ignore = ["E501"]         # largo de línea: lo maneja el formatter

@@ -108,7 +108,11 @@ def format_pydantic_error(err: dict[str, Any]) -> str:
 
     # Traducción de tipos de error estándar de Pydantic v2
     if err_type == "missing":
-        return f"El campo '{field}' es obligatorio." if field else "Falta un campo obligatorio."
+        return (
+            f"El campo '{field}' es obligatorio."
+            if field
+            else "Falta un campo obligatorio."
+        )
 
     if err_type == "string_too_short":
         min_len = ctx.get("min_length")
