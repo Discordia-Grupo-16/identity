@@ -7,5 +7,8 @@ exclude = ["alembic/versions", "migrations/versions"]
 select = ["E", "F", "I"]  # errores, pyflakes, orden de imports
 ignore = ["E501"]         # largo de línea: lo maneja el formatter
 
+# Excepciones puntuales por archivo:
+# En tests/conftest.py se permiten star-imports (F403) e imports no usados (F401)
+# para registrar los modelos en SQLModel.metadata antes de crear las tablas de prueba.
 [lint.per-file-ignores]
 "tests/conftest.py" = ["F403", "F401"]
