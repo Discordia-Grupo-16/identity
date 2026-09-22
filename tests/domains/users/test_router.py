@@ -168,7 +168,6 @@ def test_register_user_insecure_password_ca4(
     assert body["instance"] == "/users"
 
 
-
 def test_register_user_empty_or_whitespace_name(client: TestClient) -> None:
     """Verify empty or blank names are rejected with 422."""
     response = client.post(

@@ -1,0 +1,2 @@
+# Valor de test en el workflow de CI, no es un secret real.
+ece157a32850f26728fd75654db34c3d44c7781a:.github/workflows/ci.yml:generic-api-key:28
