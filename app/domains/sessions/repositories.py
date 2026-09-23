@@ -32,9 +32,7 @@ class SessionRepository:
         return self.session.exec(statement).first()
 
     def get_by_access_token_jti(self, jti: str) -> UserSession | None:
-        statement = select(UserSession).where(
-            UserSession.access_token_jti == jti
-        )
+        statement = select(UserSession).where(UserSession.access_token_jti == jti)
         return self.session.exec(statement).first()
 
     def revoke(self, user_session: UserSession) -> UserSession:

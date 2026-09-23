@@ -6,7 +6,11 @@ from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 
 
-def create_user_helper(session: Session, email: str = "login.test@example.com", password: str = "ValidPassword123") -> User:
+def create_user_helper(
+    session: Session,
+    email: str = "login.test@example.com",
+    password: str = "ValidPassword123",
+) -> User:
     user_repo = UserRepository(session)
     user = User(
         email=email,
@@ -19,7 +23,9 @@ def create_user_helper(session: Session, email: str = "login.test@example.com", 
 
 def test_login_success_ca1(client: TestClient, session: Session) -> None:
     """CA 1: Dado que un usuario ingresa email y password correctos, autentica y retorna 200 con sesion activa."""
-    create_user_helper(session, email="success@example.com", password="SecurePassword123")
+    create_user_helper(
+        session, email="success@example.com", password="SecurePassword123"
+    )
 
     response = client.post(
         "/sessions",
@@ -60,7 +66,9 @@ def test_login_wrong_password_ca2(client: TestClient, session: Session) -> None:
 
 def test_login_unregistered_email_ca3(client: TestClient, session: Session) -> None:
     """CA 3: Email no registrado muestra el mismo error generico que contrasena incorrecta (sin enumeracion)."""
-    create_user_helper(session, email="registered@example.com", password="CorrectPassword123")
+    create_user_helper(
+        session, email="registered@example.com", password="CorrectPassword123"
+    )
 
     # Wrong password error for reference
     ref_response = client.post(
@@ -101,7 +109,9 @@ def test_login_validation_error_ca_input(client: TestClient) -> None:
 
 def test_refresh_session_success_ca4(client: TestClient, session: Session) -> None:
     """CA 4: Renovar access token con refresh token valido."""
-    create_user_helper(session, email="refresh@example.com", password="ValidPassword123")
+    create_user_helper(
+        session, email="refresh@example.com", password="ValidPassword123"
+    )
 
     login_resp = client.post(
         "/sessions",

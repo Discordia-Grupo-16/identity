@@ -83,7 +83,9 @@ def login(
 )
 def logout(
     service: SessionServiceDep,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(bearer_scheme)
+    ] = None,
 ) -> Response:
     if credentials is None or not credentials.credentials:
         raise ProblemException(

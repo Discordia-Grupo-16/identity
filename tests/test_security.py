@@ -95,4 +95,3 @@ def test_hash_token():
     sample_token = "some.jwt.token.string"
     expected_hash = hashlib.sha256(sample_token.encode("utf-8")).hexdigest()
     assert hash_token(sample_token) == expected_hash
-

@@ -50,7 +50,10 @@ def test_service_login_wrong_password(user_and_services):
         )
     assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
     assert exc_info.value.title == "Credenciales inválidas"
-    assert exc_info.value.detail_message == "El correo electrónico o la contraseña son incorrectos"
+    assert (
+        exc_info.value.detail_message
+        == "El correo electrónico o la contraseña son incorrectos"
+    )
 
 
 def test_service_login_user_not_found(user_and_services):
@@ -62,7 +65,10 @@ def test_service_login_user_not_found(user_and_services):
         )
     assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
     assert exc_info.value.title == "Credenciales inválidas"
-    assert exc_info.value.detail_message == "El correo electrónico o la contraseña son incorrectos"
+    assert (
+        exc_info.value.detail_message
+        == "El correo electrónico o la contraseña son incorrectos"
+    )
 
 
 def test_service_refresh_session_success(user_and_services):
