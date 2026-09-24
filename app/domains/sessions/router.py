@@ -13,18 +13,30 @@ from app.domains.sessions.schemas import (
 )
 from app.domains.sessions.services import SessionService
 from app.domains.users.repositories import UserRepository
+from app.integrations.redis import (
+    TokenRevocationStore,
+    get_token_revocation_store,
+)
 
 router = APIRouter(prefix="/sessions", tags=["Sessions"])
 
 bearer_scheme = HTTPBearer(auto_error=False, scheme_name="bearerAuth")
 
+TokenRevocationStoreDep = Annotated[
+    TokenRevocationStore, Depends(get_token_revocation_store)
+]
 
-def get_session_service(session: SessionDep) -> SessionService:
+
+def get_session_service(
+    session: SessionDep,
+    revocation_store: TokenRevocationStoreDep,
+) -> SessionService:
     session_repo = SessionRepository(session)
     user_repo = UserRepository(session)
     return SessionService(
         session_repository=session_repo,
         user_repository=user_repo,
+        token_revocation_store=revocation_store,
     )
 
 

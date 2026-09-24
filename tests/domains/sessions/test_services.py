@@ -1,11 +1,12 @@
 import uuid
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import status
 from sqlmodel import Session
 
 from app.core.error import ProblemException
-from app.core.security import get_password_hash
+from app.core.security import decode_token, get_password_hash
 from app.domains.sessions.repositories import SessionRepository
 from app.domains.sessions.schemas import LoginRequest, RefreshSessionRequest
 from app.domains.sessions.services import SessionService
@@ -157,3 +158,24 @@ def test_service_logout_with_refresh_token(user_and_services):
 def test_service_repository_get_by_id(session: Session):
     session_repo = SessionRepository(session)
     assert session_repo.get_by_id(uuid.uuid4()) is None
+
+
+def test_service_logout_calls_revocation_store(user_and_services):
+    created_user, service = user_and_services
+    mock_revocation_store = MagicMock()
+    service.token_revocation_store = mock_revocation_store
+
+    login_result = service.login(
+        LoginRequest(email=created_user.email, password="ValidPass123")
+    )
+    access_token = login_result.accessToken
+    payload = decode_token(access_token)
+    assert payload is not None
+    expected_jti = payload["jti"]
+
+    service.logout(access_token)
+
+    mock_revocation_store.revoke_token.assert_called_once()
+    kwargs = mock_revocation_store.revoke_token.call_args.kwargs
+    assert kwargs["jti"] == expected_jti
+    assert kwargs["ttl_seconds"] > 0

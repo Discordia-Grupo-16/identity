@@ -1,9 +1,24 @@
+from unittest.mock import MagicMock
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from app.core.security import get_password_hash
+from app.core.security import decode_token, get_password_hash
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
+from app.integrations.redis import get_token_revocation_store
+from app.main import app
+
+
+@pytest.fixture
+def mock_revocation_store():
+    mock_store = MagicMock()
+    app.dependency_overrides[get_token_revocation_store] = lambda: mock_store
+    try:
+        yield mock_store
+    finally:
+        app.dependency_overrides.pop(get_token_revocation_store, None)
 
 
 def create_user_helper(
@@ -212,3 +227,31 @@ def test_logout_without_token_returns_401(client: TestClient) -> None:
     body = response.json()
     assert body["status"] == 401
     assert body["title"] == "Sesión inválida"
+
+
+def test_logout_revokes_token_in_redis_store(
+    client: TestClient, session: Session, mock_revocation_store: MagicMock
+) -> None:
+    """Verifica que DELETE /sessions revoca el JTI del access token en Redis."""
+    create_user_helper(
+        session, email="redis_revocation@example.com", password="ValidPassword123"
+    )
+
+    login_resp = client.post(
+        "/sessions",
+        json={"email": "redis_revocation@example.com", "password": "ValidPassword123"},
+    )
+    access_token = login_resp.json()["data"]["accessToken"]
+    payload = decode_token(access_token)
+    assert payload is not None
+    expected_jti = payload["jti"]
+
+    logout_resp = client.delete(
+        "/sessions",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert logout_resp.status_code == 204
+    mock_revocation_store.revoke_token.assert_called_once()
+    kwargs = mock_revocation_store.revoke_token.call_args.kwargs
+    assert kwargs["jti"] == expected_jti
+    assert kwargs["ttl_seconds"] > 0
