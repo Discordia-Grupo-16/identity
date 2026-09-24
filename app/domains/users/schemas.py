@@ -32,7 +32,6 @@ class RegisterUserRequest(BaseModel):
             )
         return v
 
-
 class UserResponse(BaseModel):
     id: uuid.UUID
     email: EmailStr
@@ -54,3 +53,10 @@ class AuthResult(BaseModel):
 
 class RegisterUserResponse(BaseModel):
     data: AuthResult
+
+class UserResponseWrapper(BaseModel):
+    data: UserResponse
+
+class UserUpdateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    bio: str = Field(max_length=240)
