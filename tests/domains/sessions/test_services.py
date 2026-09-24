@@ -1,0 +1,159 @@
+import uuid
+
+import pytest
+from fastapi import status
+from sqlmodel import Session
+
+from app.core.error import ProblemException
+from app.core.security import get_password_hash
+from app.domains.sessions.repositories import SessionRepository
+from app.domains.sessions.schemas import LoginRequest, RefreshSessionRequest
+from app.domains.sessions.services import SessionService
+from app.domains.users.models import User
+from app.domains.users.repositories import UserRepository
+
+
+@pytest.fixture
+def user_and_services(session: Session):
+    user_repo = UserRepository(session)
+    session_repo = SessionRepository(session)
+    service = SessionService(session_repository=session_repo, user_repository=user_repo)
+
+    test_user = User(
+        email="session.test@example.com",
+        name="Session Tester",
+        hashed_password=get_password_hash("ValidPass123"),
+        role="user",
+    )
+    created_user = user_repo.create(test_user)
+    return created_user, service
+
+
+def test_service_login_success(user_and_services):
+    created_user, service = user_and_services
+
+    result = service.login(
+        LoginRequest(email=created_user.email, password="ValidPass123")
+    )
+    assert result.user.email == created_user.email
+    assert result.accessToken
+    assert result.refreshToken
+    assert result.expiresIn > 0
+
+
+def test_service_login_wrong_password(user_and_services):
+    created_user, service = user_and_services
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.login(
+            LoginRequest(email=created_user.email, password="WrongPassword999")
+        )
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.title == "Credenciales inválidas"
+    assert (
+        exc_info.value.detail_message
+        == "El correo electrónico o la contraseña son incorrectos"
+    )
+
+
+def test_service_login_user_not_found(user_and_services):
+    _, service = user_and_services
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.login(
+            LoginRequest(email="nonexistent@example.com", password="AnyPassword123")
+        )
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.title == "Credenciales inválidas"
+    assert (
+        exc_info.value.detail_message
+        == "El correo electrónico o la contraseña son incorrectos"
+    )
+
+
+def test_service_refresh_session_success(user_and_services):
+    created_user, service = user_and_services
+
+    login_result = service.login(
+        LoginRequest(email=created_user.email, password="ValidPass123")
+    )
+
+    refresh_result = service.refresh_session(
+        RefreshSessionRequest(refreshToken=login_result.refreshToken)
+    )
+    assert refresh_result.user.email == created_user.email
+    assert refresh_result.accessToken
+    assert refresh_result.refreshToken
+    # Refresh token was rotated
+    assert refresh_result.refreshToken != login_result.refreshToken
+
+
+def test_service_refresh_session_invalid_token(user_and_services):
+    _, service = user_and_services
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.refresh_session(
+            RefreshSessionRequest(refreshToken="invalid.token.here")
+        )
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.title == "Sesión inválida"
+
+
+def test_service_logout_and_prevent_reuse(user_and_services):
+    created_user, service = user_and_services
+
+    login_result = service.login(
+        LoginRequest(email=created_user.email, password="ValidPass123")
+    )
+
+    # Logout with accessToken
+    service.logout(login_result.accessToken)
+
+    # Attempting to logout again with the same token must fail
+    with pytest.raises(ProblemException) as exc_info:
+        service.logout(login_result.accessToken)
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.title == "Sesión inválida"
+
+    # Attempting to refresh with the revoked session must fail
+    with pytest.raises(ProblemException) as exc_info:
+        service.refresh_session(
+            RefreshSessionRequest(refreshToken=login_result.refreshToken)
+        )
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.title == "Sesión expirada"
+
+
+def test_service_logout_invalid_or_empty_token(user_and_services):
+    _, service = user_and_services
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.logout(None)
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.logout("not.a.valid.jwt")
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+def test_service_logout_with_refresh_token(user_and_services):
+    created_user, service = user_and_services
+
+    login_result = service.login(
+        LoginRequest(email=created_user.email, password="ValidPass123")
+    )
+
+    # Logout using the refresh token as Bearer
+    service.logout(login_result.refreshToken)
+
+    # Subsequent refresh must fail
+    with pytest.raises(ProblemException) as exc_info:
+        service.refresh_session(
+            RefreshSessionRequest(refreshToken=login_result.refreshToken)
+        )
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+def test_service_repository_get_by_id(session: Session):
+    session_repo = SessionRepository(session)
+    assert session_repo.get_by_id(uuid.uuid4()) is None
