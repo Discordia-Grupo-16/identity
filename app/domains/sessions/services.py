@@ -22,6 +22,7 @@ from app.domains.sessions.schemas import (
 )
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
+from app.integrations.redis import TokenRevocationStore
 
 
 def _is_expired(expires_at: datetime) -> bool:
@@ -35,9 +36,11 @@ class SessionService:
         self,
         session_repository: SessionRepository,
         user_repository: UserRepository,
+        token_revocation_store: TokenRevocationStore | None = None,
     ):
         self.session_repository = session_repository
         self.user_repository = user_repository
+        self.token_revocation_store = token_revocation_store
 
     def create_session_for_user(self, user: User) -> AuthResult:
         settings = get_settings()
@@ -192,3 +195,14 @@ class SessionService:
             )
 
         self.session_repository.revoke(session)
+
+        # Invalidate access token JTI in Redis (ADR-0010)
+        access_jti = session.access_token_jti or payload.get("jti")
+        exp = payload.get("exp")
+        now = int(datetime.now(timezone.utc).timestamp())
+        if self.token_revocation_store and access_jti and exp:
+            remaining_ttl = int(exp) - now
+            self.token_revocation_store.revoke_token(
+                jti=str(access_jti),
+                ttl_seconds=remaining_ttl,
+            )

@@ -48,7 +48,7 @@ class TokenRevocationStore:
         if ttl_seconds <= 0:
             return
         try:
-            self.client.setex(name=jti, time=ttl_seconds, value="revoked")
+            self.client.set(name=jti, value="revoked", ex=ttl_seconds)
         except redis.RedisError as e:
             logger.warning("Failed to store revoked token %s in Redis: %s", jti, e)
 
