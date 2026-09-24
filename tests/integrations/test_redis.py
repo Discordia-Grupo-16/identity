@@ -48,9 +48,10 @@ def test_get_token_revocation_store_dependency():
 
 
 def test_get_redis_pool_and_client():
-    with patch("redis.ConnectionPool") as mock_pool_cls, patch(
-        "redis.Redis"
-    ) as mock_redis_cls:
+    with (
+        patch("redis.ConnectionPool") as mock_pool_cls,
+        patch("redis.Redis") as mock_redis_cls,
+    ):
         import app.integrations.redis as redis_mod
 
         # Reset singletons for testing
