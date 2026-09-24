@@ -233,9 +233,7 @@ def test_update_logged_user_profile_success(client: TestClient) -> None:
     assert user["bio"] == "Updated profile biography."
     assert user["email"] == "profile.user@example.com"
 
-    profile_response = client.get(
-        "/users/me", headers={"X-User-Id": str(user_id)}
-    )
+    profile_response = client.get("/users/me", headers={"X-User-Id": str(user_id)})
     assert profile_response.status_code == 200
     assert profile_response.json()["data"]["name"] == "Updated User"
     assert profile_response.json()["data"]["bio"] == "Updated profile biography."
@@ -282,9 +280,7 @@ def test_get_logged_user_profile_returns_not_found_for_unknown_user(
     client: TestClient,
 ) -> None:
     """Verify that a profile request for an unknown user returns 404."""
-    response = client.get(
-        "/users/me", headers={"X-User-Id": str(uuid.uuid4())}
-    )
+    response = client.get("/users/me", headers={"X-User-Id": str(uuid.uuid4())})
 
     assert response.status_code == 404
     assert response.headers["content-type"] == "application/problem+json"
@@ -393,9 +389,7 @@ def test_user_profile_endpoints_reject_invalid_user_header(
     client: TestClient,
 ) -> None:
     """Verify that profile endpoints reject malformed X-User-Id values."""
-    response = client.get(
-        "/users/me", headers={"X-User-Id": "not-a-uuid"}
-    )
+    response = client.get("/users/me", headers={"X-User-Id": "not-a-uuid"})
 
     assert response.status_code == 401
     assert response.headers["content-type"] == "application/problem+json"

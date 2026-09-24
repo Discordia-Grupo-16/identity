@@ -49,10 +49,8 @@ def register_user(
     auth_result = service.register_user(body)
     return RegisterUserResponse(data=auth_result)
 
-@router.get(
-    "/me",
-    response_model=UserResponseWrapper,
-    summary="Ver el perfil propio")
+
+@router.get("/me", response_model=UserResponseWrapper, summary="Ver el perfil propio")
 def get_logged_user_profile(
     service: UserServiceDep,
     current_user: CurrentUserDep,
@@ -60,13 +58,16 @@ def get_logged_user_profile(
     user = service.get_user_by_id(current_user)
     return UserResponseWrapper(data=user_to_user_response(user))
 
+
 @router.patch(
     "/me",
     response_model=UserResponseWrapper,
     summary="Editar el perfil propio",
     responses={
-        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec("Datos proporcionados no válidos")
-    }
+        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "Datos proporcionados no válidos"
+        )
+    },
 )
 def update_profile(
     body: UserUpdateRequest,
@@ -76,11 +77,16 @@ def update_profile(
     user = service.update_user(current_user, body)
     return UserResponseWrapper(data=user)
 
+
 @router.put(
     "/me/avatar",
     response_model=UserResponseWrapper,
     summary="Subir o reemplazar foto de perfil",
-    responses={status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec("Formato o tamaño de archivo no soportado")}
+    responses={
+        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "Formato o tamaño de archivo no soportado"
+        )
+    },
 )
 async def update_profile_avatar(
     service: UserServiceDep,

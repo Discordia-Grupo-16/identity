@@ -79,37 +79,47 @@ class UserService:
     def get_user_by_id(self, user_id: uuid.UUID) -> User:
         user = self.repository.get_by_id(user_id)
         if user is None:
-            raise ProblemException(status_code=status.HTTP_404_NOT_FOUND,
+            raise ProblemException(
+                status_code=status.HTTP_404_NOT_FOUND,
                 title="Usuario no encontrado",
-                detail="El usuario solicitado no existe",)
+                detail="El usuario solicitado no existe",
+            )
         return user
 
-    def update_user(self, user_id: uuid.UUID, update_data: UserUpdateRequest) -> UserResponse:
+    def update_user(
+        self, user_id: uuid.UUID, update_data: UserUpdateRequest
+    ) -> UserResponse:
         user = self.get_user_by_id(user_id)
         user.name = update_data.name
         user.bio = update_data.bio
 
         return user_to_user_response(self.repository.update(user))
 
-    async def update_profile_avatar(self, user_id: uuid.UUID, file: UploadFile) -> UserResponse:
+    async def update_profile_avatar(
+        self, user_id: uuid.UUID, file: UploadFile
+    ) -> UserResponse:
         user = self.get_user_by_id(user_id)
 
         allowed_types = {"image/jpeg", "image/png", "image/webp"}
         if file.content_type not in allowed_types:
-            raise ProblemException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            raise ProblemException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 title="Formato de archivo no soportado",
-                detail="Use JPEG, PNG o WebP.")
+                detail="Use JPEG, PNG o WebP.",
+            )
 
         content = await file.read()
         if len(content) > 5 * 1024 * 1024:
-            raise ProblemException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            raise ProblemException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 title="Archivo demasiado grande",
-                detail="El archivo supera los 5MB permitidos.")
+                detail="El archivo supera los 5MB permitidos.",
+            )
 
         # TODO a definir servicio de almacenamiento de imagenes
-        #avatar_url = await self.storage_client.upload(content, file.filename)
+        # avatar_url = await self.storage_client.upload(content, file.filename)
 
-        #user.avatar_url = avatar_url
+        # user.avatar_url = avatar_url
         updated_user = self.repository.update(user)
 
         return user_to_user_response(updated_user)
