@@ -53,7 +53,7 @@ services:
         condition: service_healthy
       identity-redis:
         condition: service_healthy
-
+    command: sh -c "alembic upgrade head && python -m app.main"
 volumes:
   postgres_data:
   redis_data:
