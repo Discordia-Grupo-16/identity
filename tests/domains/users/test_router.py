@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,7 +8,6 @@ from sqlmodel import Session, select
 from app.core.security import decode_access_token, verify_password
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
-from unittest.mock import patch
 
 
 def test_register_user_success_ca1(client: TestClient, session: Session) -> None:
@@ -197,6 +197,7 @@ def _register_user(client: TestClient) -> uuid.UUID:
     assert response.status_code == 201
     return uuid.UUID(response.json()["data"]["user"]["id"])
 
+
 def test_get_logged_user_profile_success(client: TestClient) -> None:
     """Verify that the authenticated user's profile is returned."""
     user_id = _register_user(client)
@@ -258,7 +259,10 @@ def test_update_logged_user_profile_avatar_success(client: TestClient) -> None:
     user = response.json()["data"]
     assert user["id"] == str(user_id)
     assert user["email"] == "profile.user@example.com"
-    assert user["avatarUrl"] == "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png"
+    assert (
+        user["avatarUrl"]
+        == "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png"
+    )
 
 
 def test_update_logged_user_profile_avatar_rejects_unsupported_format(
