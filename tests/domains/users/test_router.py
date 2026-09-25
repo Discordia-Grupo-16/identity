@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from app.core.security import decode_access_token, verify_password
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
+from unittest.mock import patch
 
 
 def test_register_user_success_ca1(client: TestClient, session: Session) -> None:
@@ -196,7 +197,6 @@ def _register_user(client: TestClient) -> uuid.UUID:
     assert response.status_code == 201
     return uuid.UUID(response.json()["data"]["user"]["id"])
 
-
 def test_get_logged_user_profile_success(client: TestClient) -> None:
     """Verify that the authenticated user's profile is returned."""
     user_id = _register_user(client)
@@ -243,17 +243,22 @@ def test_update_logged_user_profile_avatar_success(client: TestClient) -> None:
     """Verify that a supported avatar file is accepted."""
     user_id = _register_user(client)
 
-    response = client.put(
-        "/users/me/avatar",
-        headers={"X-User-Id": str(user_id)},
-        files={"file": ("avatar.png", b"fake png content", "image/png")},
-    )
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        mock_upload.return_value = {
+            "secure_url": "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png"
+        }
+
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"fake png content", "image/png")},
+        )
 
     assert response.status_code == 200
     user = response.json()["data"]
     assert user["id"] == str(user_id)
     assert user["email"] == "profile.user@example.com"
-    assert user["avatarUrl"] is None
+    assert user["avatarUrl"] == "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png"
 
 
 def test_update_logged_user_profile_avatar_rejects_unsupported_format(
@@ -274,6 +279,53 @@ def test_update_logged_user_profile_avatar_rejects_unsupported_format(
     assert body["title"] == "Formato de archivo no soportado"
     assert body["detail"] == "Use JPEG, PNG o WebP."
     assert body["instance"] == "/users/me/avatar"
+
+
+def test_update_logged_user_profile_avatar_rejects_empty_file(
+    client: TestClient,
+) -> None:
+    """Verify that an empty avatar file returns an RFC 7807 response."""
+    user_id = _register_user(client)
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"", "image/png")},
+        )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Archivo vacío"
+    assert body["detail"] == "El archivo está vacío."
+    assert body["instance"] == "/users/me/avatar"
+    mock_upload.assert_not_called()
+
+
+def test_update_logged_user_profile_avatar_handles_cloudinary_error(
+    client: TestClient,
+) -> None:
+    """Verify that a Cloudinary failure returns a service unavailable response."""
+    user_id = _register_user(client)
+
+    with patch(
+        "app.domains.users.services.cloudinary.uploader.upload",
+        side_effect=RuntimeError("Cloudinary unavailable"),
+    ) as mock_upload:
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"fake png content", "image/png")},
+        )
+
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Servicio no disponible"
+    assert body["detail"] == "Error al subir la imagen a la nube."
+    assert body["instance"] == "/users/me/avatar"
+    mock_upload.assert_called_once()
 
 
 def test_get_logged_user_profile_returns_not_found_for_unknown_user(

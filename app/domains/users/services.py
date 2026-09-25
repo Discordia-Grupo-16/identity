@@ -1,5 +1,6 @@
 import uuid
 
+import cloudinary.uploader
 from fastapi import UploadFile, status
 
 from app.core.error import ProblemException
@@ -115,11 +116,29 @@ class UserService:
                 title="Archivo demasiado grande",
                 detail="El archivo supera los 5MB permitidos.",
             )
+        if not content:
+            raise ProblemException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                title="Archivo vacío",
+                detail="El archivo está vacío.",
+            )
 
-        # TODO a definir servicio de almacenamiento de imagenes
-        # avatar_url = await self.storage_client.upload(content, file.filename)
+        try:
+            upload_result = cloudinary.uploader.upload(
+                content,
+                folder="discordia/avatars",
+            )
 
-        # user.avatar_url = avatar_url
+            image_url = upload_result.get("secure_url")
+
+        except Exception:
+            raise ProblemException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                title="Servicio no disponible",
+                detail="Error al subir la imagen a la nube.",
+            )
+
+        user.avatar_url = image_url
         updated_user = self.repository.update(user)
 
         return user_to_user_response(updated_user)
