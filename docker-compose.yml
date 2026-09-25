@@ -1,7 +1,7 @@
 services:
   identity-db:
     image: postgres:16-alpine
-    container_name: identity_postgres
+    container_name: identity-db
     restart: unless-stopped
     env_file:
       - .env
@@ -21,7 +21,7 @@ services:
 
   identity-redis:
     image: redis:7-alpine
-    container_name: identity_redis
+    container_name: identity-redis
     restart: unless-stopped
     ports:
       - "${REDIS_PORT:-6379}:6379"
@@ -37,7 +37,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: identity_app
+    container_name: identity-service
     restart: unless-stopped
     env_file:
       - .env
