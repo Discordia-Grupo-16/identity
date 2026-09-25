@@ -53,10 +53,28 @@ Ejecutar la suite de pruebas:
 docker compose run --rm identity-service pytest tests/ -v
 ```
 
-## Linter
+## Setup local de desarrollo (opcional para linter y tests)
 
-Ejecutar el chequeo de código:
+Para correr linters y herramientas de desarrollo en local:
 
 ```bash
-docker compose run --rm identity-service ruff check .
+python -m venv .venv
+source .venv/bin/activate  # En Linux/Mac (en Windows: .venv\Scripts\activate)
+pip install -r requirements.txt -r requirements-dev.txt
+```
+
+## Linter
+
+Ejecutar el chequeo de código y formato en local:
+
+```bash
+ruff check .
+ruff format --check .
+```
+
+Para corregir automáticamente:
+
+```bash
+ruff check --fix .
+ruff format .
 ```
