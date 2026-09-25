@@ -182,3 +182,218 @@ def test_register_user_empty_or_whitespace_name(client: TestClient) -> None:
     assert response.headers["content-type"] == "application/problem+json"
     body = response.json()
     assert "nombre" in body["detail"].lower()
+
+
+def _register_user(client: TestClient) -> uuid.UUID:
+    response = client.post(
+        "/users",
+        json={
+            "name": "Profile User",
+            "email": "profile.user@example.com",
+            "password": "ValidPassword123",
+        },
+    )
+    assert response.status_code == 201
+    return uuid.UUID(response.json()["data"]["user"]["id"])
+
+
+def test_get_logged_user_profile_success(client: TestClient) -> None:
+    """Verify that the authenticated user's profile is returned."""
+    user_id = _register_user(client)
+
+    response = client.get("/users/me", headers={"X-User-Id": str(user_id)})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    user = response.json()["data"]
+    assert user["id"] == str(user_id)
+    assert user["name"] == "Profile User"
+    assert user["email"] == "profile.user@example.com"
+    assert user["role"] == "user"
+    assert user["avatarUrl"] is None
+    assert user["bio"] is None
+    assert "password" not in user
+    assert "hashed_password" not in user
+
+
+def test_update_logged_user_profile_success(client: TestClient) -> None:
+    """Verify that the authenticated user's name and bio can be updated."""
+    user_id = _register_user(client)
+
+    response = client.patch(
+        "/users/me",
+        headers={"X-User-Id": str(user_id)},
+        json={"name": "Updated User", "bio": "Updated profile biography."},
+    )
+
+    assert response.status_code == 200
+    user = response.json()["data"]
+    assert user["id"] == str(user_id)
+    assert user["name"] == "Updated User"
+    assert user["bio"] == "Updated profile biography."
+    assert user["email"] == "profile.user@example.com"
+
+    profile_response = client.get("/users/me", headers={"X-User-Id": str(user_id)})
+    assert profile_response.status_code == 200
+    assert profile_response.json()["data"]["name"] == "Updated User"
+    assert profile_response.json()["data"]["bio"] == "Updated profile biography."
+
+
+def test_update_logged_user_profile_avatar_success(client: TestClient) -> None:
+    """Verify that a supported avatar file is accepted."""
+    user_id = _register_user(client)
+
+    response = client.put(
+        "/users/me/avatar",
+        headers={"X-User-Id": str(user_id)},
+        files={"file": ("avatar.png", b"fake png content", "image/png")},
+    )
+
+    assert response.status_code == 200
+    user = response.json()["data"]
+    assert user["id"] == str(user_id)
+    assert user["email"] == "profile.user@example.com"
+    assert user["avatarUrl"] is None
+
+
+def test_update_logged_user_profile_avatar_rejects_unsupported_format(
+    client: TestClient,
+) -> None:
+    """Verify that unsupported avatar formats return an RFC 7807 response."""
+    user_id = _register_user(client)
+
+    response = client.put(
+        "/users/me/avatar",
+        headers={"X-User-Id": str(user_id)},
+        files={"file": ("avatar.gif", b"fake gif content", "image/gif")},
+    )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Formato de archivo no soportado"
+    assert body["detail"] == "Use JPEG, PNG o WebP."
+    assert body["instance"] == "/users/me/avatar"
+
+
+def test_get_logged_user_profile_returns_not_found_for_unknown_user(
+    client: TestClient,
+) -> None:
+    """Verify that a profile request for an unknown user returns 404."""
+    response = client.get("/users/me", headers={"X-User-Id": str(uuid.uuid4())})
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Usuario no encontrado"
+    assert body["detail"] == "El usuario solicitado no existe"
+    assert body["instance"] == "/users/me"
+
+
+def test_update_logged_user_profile_returns_not_found_for_unknown_user(
+    client: TestClient,
+) -> None:
+    """Verify that updating an unknown user's profile returns 404."""
+    response = client.patch(
+        "/users/me",
+        headers={"X-User-Id": str(uuid.uuid4())},
+        json={"name": "Updated User", "bio": "Updated biography."},
+    )
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["title"] == "Usuario no encontrado"
+
+
+def test_update_logged_user_profile_rejects_invalid_data(
+    client: TestClient,
+) -> None:
+    """Verify that invalid profile data returns 422."""
+    user_id = _register_user(client)
+
+    response = client.patch(
+        "/users/me",
+        headers={"X-User-Id": str(user_id)},
+        json={"name": "", "bio": "Updated biography."},
+    )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Error de validación"
+    assert "name" in body["detail"]
+    assert body["instance"] == "/users/me"
+
+
+def test_update_logged_user_profile_avatar_returns_not_found_for_unknown_user(
+    client: TestClient,
+) -> None:
+    """Verify that uploading an avatar for an unknown user returns 404."""
+    response = client.put(
+        "/users/me/avatar",
+        headers={"X-User-Id": str(uuid.uuid4())},
+        files={"file": ("avatar.png", b"fake png content", "image/png")},
+    )
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["title"] == "Usuario no encontrado"
+
+
+def test_update_logged_user_profile_avatar_rejects_large_file(
+    client: TestClient,
+) -> None:
+    """Verify that avatar files larger than 5 MB return 422."""
+    user_id = _register_user(client)
+
+    response = client.put(
+        "/users/me/avatar",
+        headers={"X-User-Id": str(user_id)},
+        files={"file": ("avatar.png", b"x" * (5 * 1024 * 1024 + 1), "image/png")},
+    )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Archivo demasiado grande"
+    assert body["detail"] == "El archivo supera los 5MB permitidos."
+    assert body["instance"] == "/users/me/avatar"
+
+
+def test_update_logged_user_profile_avatar_requires_file(
+    client: TestClient,
+) -> None:
+    """Verify that an avatar upload without a file returns 422."""
+    user_id = _register_user(client)
+
+    response = client.put(
+        "/users/me/avatar",
+        headers={"X-User-Id": str(user_id)},
+    )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["title"] == "Error de validación"
+
+
+def test_user_profile_endpoints_require_user_header(client: TestClient) -> None:
+    """Verify that profile endpoints reject requests without X-User-Id."""
+    response = client.get("/users/me")
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["title"] == "Error de validación"
+
+
+def test_user_profile_endpoints_reject_invalid_user_header(
+    client: TestClient,
+) -> None:
+    """Verify that profile endpoints reject malformed X-User-Id values."""
+    response = client.get("/users/me", headers={"X-User-Id": "not-a-uuid"})
+
+    assert response.status_code == 401
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "No autenticado"
+    assert body["detail"] == "Header X-User-Id inválido"
+    assert body["instance"] == "/users/me"
