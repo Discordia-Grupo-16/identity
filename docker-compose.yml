@@ -1,7 +1,7 @@
 services:
   identity-db:
     image: postgres:16-alpine
-    container_name: identity_postgres
+    container_name: identity-db
     restart: unless-stopped
     env_file:
       - .env
@@ -19,23 +19,41 @@ services:
       timeout: 3s
       retries: 5
 
+  identity-redis:
+    image: redis:7-alpine
+    container_name: identity-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
   identity-service:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: identity_app
+    container_name: identity-service
     restart: unless-stopped
     env_file:
       - .env
     environment:
       - DATABASE_HOST=identity-db
+      - REDIS_HOST=identity-redis
     ports:
-      - "${PORT:-8080}:8080"
+      - "${PORT:-8001}:${PORT:-8001}"
     volumes:
       - .:/app
     depends_on:
       identity-db:
         condition: service_healthy
-
+      identity-redis:
+        condition: service_healthy
+    command: sh -c "alembic upgrade head && python -m app.main"
 volumes:
   postgres_data:
+  redis_data:

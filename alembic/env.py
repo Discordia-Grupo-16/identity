@@ -7,8 +7,8 @@ from alembic import context
 from app.core.config import get_settings
 
 # 1. Import all models so they are registered in SQLModel.metadata.
-#    Add a new import line for each domain that defines table models.
-from app.domains.monitoring.models import *  # noqa: F403
+from app.domains.sessions.models import UserSession  # noqa: F401
+from app.domains.users.models import User  # noqa: F401
 
 # Alembic Config object
 config = context.config

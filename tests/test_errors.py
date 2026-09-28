@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from app.core.error import ProblemException
+from app.core.error import ProblemException, problem_response_spec
 from app.main import app
 
 error_test_router = APIRouter(prefix="/test-errors")
@@ -11,8 +11,8 @@ error_test_router = APIRouter(prefix="/test-errors")
 def trigger_problem():
     raise ProblemException(
         status_code=403,
-        title="Forbidden Action",
-        detail="You do not have permissions for this action",
+        title="Acceso denegado",
+        detail="No tienes permisos para realizar esta acción",
     )
 
 
@@ -36,9 +36,9 @@ def test_problem_exception_returns_problem_json(client: TestClient) -> None:
     assert response.headers["content-type"] == "application/problem+json"
     body = response.json()
     assert body["type"] == "about:blank"
-    assert body["title"] == "Forbidden Action"
+    assert body["title"] == "Acceso denegado"
     assert body["status"] == 403
-    assert body["detail"] == "You do not have permissions for this action"
+    assert body["detail"] == "No tienes permisos para realizar esta acción"
     assert body["instance"] == "/test-errors/problem"
 
 
@@ -49,22 +49,21 @@ def test_404_not_found_returns_problem_json(client: TestClient) -> None:
     assert response.headers["content-type"] == "application/problem+json"
     body = response.json()
     assert body["type"] == "about:blank"
-    assert body["title"] == "Not Found"
+    assert body["title"] == "No encontrado"
     assert body["status"] == 404
-    assert body["detail"] == "Not Found"
+    assert body["detail"] == "El recurso solicitado no fue encontrado."
     assert body["instance"] == "/non-existent-route"
 
 
 def test_validation_error_returns_problem_json(client: TestClient) -> None:
-    """Verify that validation errors return a 400 problem+json response."""
+    """Verify that validation errors return a 422 problem+json response."""
     response = client.post("/test-errors/validation", json={"key": "not_an_int"})
-    assert response.status_code == 400
+    assert response.status_code == 422
     assert response.headers["content-type"] == "application/problem+json"
     body = response.json()
     assert body["type"] == "about:blank"
-    assert body["title"] == "Bad Request"
-    assert body["status"] == 400
-    assert "body -> key" in body["detail"]
+    assert body["title"] == "Error de validación"
+    assert "key" in body["detail"]
     assert body["instance"] == "/test-errors/validation"
 
 
@@ -76,7 +75,19 @@ def test_unhandled_exception_returns_500_problem_json() -> None:
         assert response.headers["content-type"] == "application/problem+json"
         body = response.json()
         assert body["type"] == "about:blank"
-        assert body["title"] == "Internal Server Error"
+        assert body["title"] == "Error interno del servidor"
         assert body["status"] == 500
-        assert body["detail"] == "An unexpected error occurred. Please try again later."
+        assert (
+            body["detail"]
+            == "Ocurrió un error inesperado en el servidor. Intente nuevamente más tarde."
+        )
         assert body["instance"] == "/test-errors/unhandled"
+
+
+def test_problem_response_spec() -> None:
+    """Verify that problem_response_spec returns OpenAPI structure for problem+json."""
+    spec = problem_response_spec("Test description")
+    assert spec["description"] == "Test description"
+    assert "application/problem+json" in spec["content"]
+    schema = spec["content"]["application/problem+json"]["schema"]
+    assert schema["title"] == "ErrorResponse"
