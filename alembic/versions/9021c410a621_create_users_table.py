@@ -33,6 +33,7 @@ def upgrade() -> None:
         ),
         sa.Column("role", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
         sa.Column("avatar_url", sqlmodel.sql.sqltypes.AutoString(), nullable=True),
+        sa.Column("avatar_public_id", sqlmodel.sql.sqltypes.AutoString(), nullable=True),
         sa.Column("bio", sqlmodel.sql.sqltypes.AutoString(length=300), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
