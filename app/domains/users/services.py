@@ -12,6 +12,7 @@ from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 from app.domains.users.schemas import (
     AuthResult,
+    PublicUserResponse,
     RegisterUserRequest,
     UserResponse,
     UserUpdateRequest,
@@ -28,6 +29,24 @@ def user_to_user_response(user: User) -> UserResponse:
         role=user.role,
         createdAt=user.created_at,
     )
+
+
+def user_to_public_response(user: User) -> PublicUserResponse:
+    return PublicUserResponse(
+        id=user.id,
+        name=user.name,
+        avatarUrl=user.avatar_url,
+        bio=user.bio,
+    )
+
+
+def is_suspended(user: User) -> bool:
+    """Una cuenta suspendida no tiene perfil público.
+
+    El campo lo agrega SCRUM-81; mientras no exista, nadie está suspendido.
+    El nombre `suspended_at` se confirma en el taller de contratos (INF-20).
+    """
+    return getattr(user, "suspended_at", None) is not None
 
 
 class UserService:
@@ -85,6 +104,23 @@ class UserService:
                 detail="El usuario solicitado no existe",
             )
         return user
+
+    def get_public_user(self, user_id: uuid.UUID) -> PublicUserResponse:
+        user = self.repository.get_by_id(user_id)
+        # Inexistente y suspendida dan la misma respuesta, para no revelar
+        # si la cuenta existe (CA 3).
+        if user is None or is_suspended(user):
+            raise ProblemException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                title="Perfil no disponible",
+                detail="El perfil no está disponible",
+            )
+        return user_to_public_response(user)
+
+    def get_public_users(self, user_ids: list[uuid.UUID]) -> list[PublicUserResponse]:
+        """Perfiles por lote. Los inexistentes y suspendidos simplemente no vienen."""
+        users = self.repository.get_by_ids(list(dict.fromkeys(user_ids)))
+        return [user_to_public_response(u) for u in users if not is_suspended(u)]
 
     def update_user(
         self, user_id: uuid.UUID, update_data: UserUpdateRequest
