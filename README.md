@@ -49,6 +49,12 @@ docker compose run --rm identity-service alembic revision --autogenerate -m "des
 
 El rol `staff` no se otorga por la API: se da con un comando de administración que corre contra la base.
 
+La base tiene que estar migrada antes de correr cualquiera de los dos comandos:
+
+```bash
+docker compose run --rm identity-service alembic upgrade head
+```
+
 Promover a un usuario existente:
 
 ```bash
