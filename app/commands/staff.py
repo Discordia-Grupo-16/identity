@@ -3,6 +3,7 @@ import os
 import sys
 
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from app.core.database import engine
@@ -12,6 +13,10 @@ from app.domains.users.repositories import UserRepository
 from app.domains.users.schemas import RegisterUserRequest
 
 STAFF_ROLE = "staff"
+
+
+class MissingPasswordError(Exception):
+    """The user has to be created but no password was provided."""
 
 
 def _normalize_email(email: str) -> str:
@@ -35,17 +40,22 @@ def grant_staff(session: Session, email: str) -> str:
     return f"{normalized_email} promovido a staff."
 
 
-def create_staff(session: Session, email: str, name: str, password: str) -> str:
-    """Create a staff user, or promote the existing one without touching its password.
+def create_staff(session: Session, email: str, name: str, password: str | None) -> str:
+    """Create a staff user, or promote the existing one without touching it.
 
-    Raises pydantic.ValidationError if name, email or password are invalid.
+    The password is only needed when the user does not exist yet. Raises
+    MissingPasswordError if it is needed and empty, and pydantic.ValidationError
+    if name, email or password are invalid.
     """
     repository = UserRepository(session)
     normalized_email = _normalize_email(email)
 
     if repository.get_by_email(normalized_email) is not None:
         message = grant_staff(session, normalized_email)
-        return f"{message} La contraseña no se modificó."
+        return f"{message} La contraseña y el nombre no se modificaron."
+
+    if not password:
+        raise MissingPasswordError("Falta la variable de entorno STAFF_PASSWORD.")
 
     # Reuse the register validation so the password policy lives in one place.
     request = RegisterUserRequest(name=name, email=normalized_email, password=password)
@@ -88,14 +98,9 @@ def main(argv: list[str] | None = None) -> int:
                 message = grant_staff(session, args.email)
             else:
                 # Read from the environment, never from argv, so it stays out of shell history.
-                password = os.environ.get("STAFF_PASSWORD", "")
-                if not password:
-                    print(
-                        "Falta la variable de entorno STAFF_PASSWORD.", file=sys.stderr
-                    )
-                    return 1
+                password = os.environ.get("STAFF_PASSWORD")
                 message = create_staff(session, args.email, args.name, password)
-    except LookupError as exc:
+    except (LookupError, MissingPasswordError) as exc:
         print(exc, file=sys.stderr)
         return 1
     except ValidationError as exc:
@@ -104,6 +109,14 @@ def main(argv: list[str] | None = None) -> int:
             for error in exc.errors()
         )
         print(f"Datos inválidos: {details}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        # str(exc) carries the SQL and its parameters (a password hash on INSERT): print the
+        # driver message only.
+        print(
+            f"Error de base de datos: {getattr(exc, 'orig', None) or exc}",
+            file=sys.stderr,
+        )
         return 1
 
     print(message)

@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from app.commands import staff as staff_command
@@ -77,7 +78,7 @@ def test_create_on_existing_email_promotes_and_keeps_hash(session: Session) -> N
     session.refresh(user)
     assert user.role == "staff"
     assert user.hashed_password == original_hash
-    assert "no se modificó" in message
+    assert "La contraseña y el nombre no se modificaron." in message
 
 
 def test_create_with_weak_password_raises_validation_error(session: Session) -> None:
@@ -129,6 +130,27 @@ def test_main_create_without_password_env_exits_1(
     assert "STAFF_PASSWORD" in capsys.readouterr().err
 
 
+def test_main_create_existing_user_without_password_env_promotes_and_exits_0(
+    session: Session,
+    use_test_db: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    user = make_user(session)
+    original_hash = user.hashed_password
+    monkeypatch.delenv("STAFF_PASSWORD", raising=False)
+
+    assert main(["create", "--email", "ana@example.com", "--name", "Other"]) == 0
+
+    session.refresh(user)
+    assert user.role == "staff"
+    assert user.hashed_password == original_hash
+    assert user.name == "Ana"
+    out = capsys.readouterr().out
+    assert "La contraseña y el nombre no se modificaron." in out
+    assert "El rol se aplica en el próximo login." in out
+
+
 def test_main_create_with_empty_password_env_exits_1(
     session: Session,
     use_test_db: None,
@@ -160,6 +182,38 @@ def test_main_create_with_invalid_password_exits_1(
 
     assert main(["create", "--email", "staff@example.com", "--name", "Staff"]) == 1
     assert expected_in_stderr in capsys.readouterr().err
+
+
+def test_main_database_error_exits_1_without_traceback_or_sql(
+    use_test_db: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class BrokenSession:
+        def __init__(self, _bind: object) -> None: ...
+
+        def __enter__(self) -> "BrokenSession":
+            return self
+
+        def __exit__(self, *_exc: object) -> None: ...
+
+        def exec(self, *_args: object, **_kwargs: object) -> None:
+            raise OperationalError(
+                "INSERT INTO users ...",
+                {"hashed_password": "SECRET-HASH"},
+                Exception("connection refused"),
+            )
+
+    monkeypatch.setattr(staff_command, "Session", BrokenSession)
+
+    assert main(["grant", "--email", "ana@example.com"]) == 1
+
+    captured = capsys.readouterr()
+    assert "Error de base de datos: connection refused" in captured.err
+    assert "Traceback" not in captured.err
+    assert "SECRET-HASH" not in captured.err
+    assert "INSERT" not in captured.err
+    assert captured.out == ""
 
 
 def test_main_create_success_exits_0(
