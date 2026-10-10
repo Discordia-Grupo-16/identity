@@ -82,7 +82,11 @@ docker compose run --rm -e STAFF_PASSWORD identity-service \
   python -m app.commands.staff create --email staff@discordia.dev --name "Staff"
 ```
 
-Los dos comandos son idempotentes. Si el email no existe (`grant`) o la contraseña no cumple la política (`create`), salen con código 1. Si el usuario del `create` ya existe, se lo promueve sin cambiarle la contraseña. El rol se aplica en el próximo login: los tokens ya emitidos conservan el rol anterior.
+Los dos comandos son idempotentes. Si el email no existe (`grant`) o la contraseña no cumple la política (`create`), salen con código 1; lo mismo si falla la conexión con la base ("Error de base de datos: ..."). Si el usuario del `create` ya existe, se lo promueve sin cambiarle la contraseña ni el nombre, y en ese caso `STAFF_PASSWORD` no hace falta. El rol se aplica en el próximo login: los tokens ya emitidos conservan el rol anterior.
+
+### En la nube
+
+En la nube se corre el mismo comando como tarea única (one-off) sobre la imagen de `identity`, con las variables de conexión a la base y `STAFF_PASSWORD` tomadas del gestor de secretos del proveedor (ADR-0007, en `discordia-docs`): la contraseña no se escribe en la línea de comandos ni queda en el repo. Los pasos concretos se agregan con INF-21.
 
 ## Tests
 
