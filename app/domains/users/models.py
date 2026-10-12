@@ -18,3 +18,5 @@ class User(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+    # SCRUM-85: NULL = cuenta activa. SCRUM-81 la setea al suspender y SCRUM-82 la vuelve a NULL.
+    suspended_at: datetime | None = Field(default=None, nullable=True)
