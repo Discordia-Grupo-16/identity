@@ -1,6 +1,11 @@
 import uuid
+from typing import Annotated
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, status
+
+from app.core.error import ProblemException
+
+STAFF_ROLE = "staff"
 
 
 def get_current_user(x_user_id: str = Header(...)) -> uuid.UUID:
@@ -12,3 +17,13 @@ def get_current_user(x_user_id: str = Header(...)) -> uuid.UUID:
         return uuid.UUID(x_user_id)
     except ValueError:
         raise HTTPException(status_code=401, detail="Header X-User-Id inválido")
+
+
+def require_staff(x_user_role: Annotated[str | None, Header()] = None) -> None:
+    """Backoffice endpoints: the gateway forwards the JWT role in X-User-Role (contract D4)."""
+    if x_user_role != STAFF_ROLE:
+        raise ProblemException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            title="Acceso denegado",
+            detail="Esta acción requiere el rol de staff de la plataforma.",
+        )
