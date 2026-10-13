@@ -10,4 +10,4 @@ pytest>=8.3.0
 pytest-asyncio>=0.24.0
 httpx>=0.27.0
 redis>=5.0.0
-cloudinary
+cloudinary>=1.46.2
