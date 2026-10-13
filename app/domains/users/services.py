@@ -11,6 +11,7 @@ from app.core.security import (
     create_refresh_token,
     get_password_hash,
 )
+from app.core.logging import logger
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 from app.domains.users.schemas import (
@@ -154,6 +155,7 @@ class UserService:
             base_url = upload_result.get("secure_url")
             image_url = f"{base_url}?t={int(time.time())}"
         except TimeoutError:
+            logger.error(f"Timeout uploading avatar to Cloudinary for user {user_id}")
             raise ProblemException(
                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
                 title="Tiempo de espera agotado",
@@ -161,6 +163,7 @@ class UserService:
             )
 
         except Exception:
+            logger.exception(f"Unexpected error uploading avatar for user {user_id}")
             raise ProblemException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 title="Servicio no disponible",
