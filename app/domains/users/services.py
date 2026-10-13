@@ -1,3 +1,4 @@
+import asyncio
 import time
 import uuid
 
@@ -125,15 +126,25 @@ class UserService:
             )
 
         try:
-            upload_result = cloudinary.uploader.upload(
-                content,
-                public_id=f"discordia/avatars/{str(user_id)}",
-                overwrite=True,
-                invalidate=True,
+            upload_result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    cloudinary.uploader.upload,
+                    content,
+                    public_id=f"discordia/avatars/{str(user_id)}",
+                    overwrite=True,
+                    invalidate=True,
+                ),
+                timeout=15.0,
             )
 
             base_url = upload_result.get("secure_url")
             image_url = f"{base_url}?t={int(time.time())}"
+        except TimeoutError:
+            raise ProblemException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                title="Tiempo de espera agotado",
+                detail="La subida de la imagen tardó demasiado tiempo.",
+            )
 
         except Exception:
             raise ProblemException(
