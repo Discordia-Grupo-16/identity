@@ -10,6 +10,15 @@ Microservicio de identidad y autenticación.
 
 Crear el archivo de variables de entorno a partir del ejemplo:
 
+### Integración con Cloudinary
+Para el manejo de imágenes de perfil (avatares), el servicio requiere las credenciales de Cloudinary. Estas no deben versionarse. En la nube, los secretos se inyectan a través del proveedor (según ADR-0007).
+
+| Variable | Descripción | Obligatorio |
+|---|---|---|
+| `CLOUDINARY_CLOUD_NAME` | Nombre del entorno (cloud) asignado en Cloudinary | Sí |
+| `CLOUDINARY_API_KEY` | Clave pública de la API de Cloudinary | Sí |
+| `CLOUDINARY_API_SECRET` | Secreto de la API de Cloudinary | Sí |
+
 ```bash
 cp .env.example .env
 ```
