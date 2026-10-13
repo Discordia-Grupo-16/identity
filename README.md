@@ -88,6 +88,30 @@ Los dos comandos son idempotentes. Si el email no existe (`grant`) o la contrase
 
 En la nube se corre el mismo comando como tarea única (one-off) sobre la imagen de `identity`, con las variables de conexión a la base y `STAFF_PASSWORD` tomadas del gestor de secretos del proveedor (ADR-0007, en `discordia-docs`): la contraseña no se escribe en la línea de comandos ni queda en el repo. Los pasos concretos se agregan con INF-21.
 
+## Eventos que publica
+
+`identity` publica eventos de dominio al bus (RabbitMQ) con el cliente compartido `discordia-pubsub`. El envelope, los nombres y quién consume cada uno están en [`arquitectura/eventos.md`](https://github.com/Discordia-Grupo-16/docs/blob/develop/arquitectura/eventos.md).
+
+| Evento | Cuándo | `data` |
+| --- | --- | --- |
+| `identity.user.suspended` | El staff suspende una cuenta (`POST /admin/users/{user_id}/suspension`) | `{ userId, suspendedBy }` |
+
+El orden es: se marca la cuenta y se revocan sus sesiones en la misma transacción, después se agregan los `jti` al denylist de Redis y recién al final se publica. El `correlationId` del evento sale del header `X-Correlation-Id` del gateway, si es un UUID válido.
+
+La publicación es *best effort*: si falla, se loguea el error y el endpoint responde 200 igual, porque la cuenta ya quedó suspendida y sus tokens revocados.
+
+## Correr `identity` solo
+
+Con `EVENT_BUS_ENABLED=true` (el valor por defecto), `identity` **no arranca si no encuentra el broker**. El host `rabbitmq` del `docker-compose.yml` solo existe dentro del stack de `docs/infra` (`discordia-docs`), que levanta todos los servicios juntos.
+
+Si corrés `identity` solo y no tenés ese stack levantado, desactivá el bus en tu `.env`:
+
+```env
+EVENT_BUS_ENABLED=false
+```
+
+Con el bus desactivado los eventos solo se loguean y no se publican: suspender una cuenta anda igual (marca, revoca sesiones y responde), pero nadie se entera, así que `chat` no corta los sockets abiertos de esa cuenta.
+
 ## Tests
 
 Ejecutar la suite de pruebas:

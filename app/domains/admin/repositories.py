@@ -1,7 +1,11 @@
+import uuid
+from datetime import datetime
+
 from sqlalchemy import func, or_
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, select, update
 
 from app.domains.admin.schemas import UserStatus
+from app.domains.sessions.models import UserSession
 from app.domains.users.models import User
 
 
@@ -47,3 +51,38 @@ class AdminUserRepository:
             .limit(limit)
         ).all()
         return list(users), total
+
+    def get_by_id(self, user_id: uuid.UUID) -> User | None:
+        return self.session.get(User, user_id)
+
+    def suspend(self, user_id: uuid.UUID, now: datetime) -> list[str] | None:
+        """Mark the account suspended and revoke its live sessions in ONE transaction.
+
+        Returns the access-token jtis of the sessions it revoked, or None if the
+        account was already suspended or does not exist (0 rows updated). The conditional UPDATE
+        makes Postgres lock the row, so of two concurrent calls only one wins.
+        """
+        result = self.session.exec(
+            update(User)
+            .where(col(User.id) == user_id, col(User.suspended_at).is_(None))
+            .values(suspended_at=now)
+        )
+        if result.rowcount == 0:
+            self.session.rollback()
+            return None
+
+        sessions = self.session.exec(
+            select(UserSession).where(
+                col(UserSession.user_id) == user_id,
+                col(UserSession.is_revoked).is_(False),
+            )
+        ).all()
+        # Collect before the commit: it expires every loaded attribute.
+        jtis = [s.access_token_jti for s in sessions]
+        for user_session in sessions:
+            user_session.is_revoked = True
+            user_session.revoked_at = now
+            self.session.add(user_session)
+
+        self.session.commit()
+        return jtis
