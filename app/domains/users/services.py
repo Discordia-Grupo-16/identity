@@ -33,6 +33,20 @@ def user_to_user_response(user: User) -> UserResponse:
     )
 
 
+def _is_valid_image_type(content) -> bool:
+    """Verifica los 'magic numbers' reales del archivo."""
+    # JPEG (suele empezar con FF D8 FF)
+    if content.startswith(b"\xff\xd8\xff"):
+        return True
+    # PNG (empieza con 89 50 4E 47 0D 0A 1A 0A)
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    # WebP (empieza con RIFF, luego 4 bytes de tamaño, luego WEBP)
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return True
+    return False
+
+
 class UserService:
     def __init__(self, repository: UserRepository):
         self.repository = repository
@@ -103,16 +117,9 @@ class UserService:
     ) -> UserResponse:
         user = self.get_user_by_id(user_id)
 
-        allowed_types = {"image/jpeg", "image/png", "image/webp"}
-        if file.content_type not in allowed_types:
-            raise ProblemException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                title="Formato de archivo no soportado",
-                detail="Use JPEG, PNG o WebP.",
-            )
-
-        content = await file.read()
-        if len(content) > 5 * 1024 * 1024:
+        max_size = 5 * 1024 * 1024  # 5MB
+        content = await file.read(max_size + 1)
+        if len(content) > max_size:
             raise ProblemException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 title="Archivo demasiado grande",
@@ -124,6 +131,12 @@ class UserService:
                 title="Archivo vacío",
                 detail="El archivo está vacío.",
             )
+        if not _is_valid_image_type(content):
+            raise ProblemException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                title="Formato de archivo no soportado",
+                detail="Use JPEG, PNG o WebP.",
+            )
 
         try:
             upload_result = await asyncio.wait_for(
@@ -133,6 +146,7 @@ class UserService:
                     public_id=f"discordia/avatars/{str(user_id)}",
                     overwrite=True,
                     invalidate=True,
+                    allowed_formats=["jpg", "jpeg", "png", "webp"],
                 ),
                 timeout=15.0,
             )
