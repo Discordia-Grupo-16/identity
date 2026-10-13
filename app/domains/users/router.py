@@ -1,13 +1,15 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 
 from app.core.database import SessionDep
 from app.core.dependencies import get_current_user
-from app.core.error import problem_response_spec
+from app.core.error import ProblemException, problem_response_spec
 from app.domains.users.repositories import UserRepository
 from app.domains.users.schemas import (
+    PublicUserResponseWrapper,
+    PublicUsersResponseWrapper,
     RegisterUserRequest,
     RegisterUserResponse,
     UserResponseWrapper,
@@ -26,6 +28,8 @@ def get_user_service(session: SessionDep) -> UserService:
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 CurrentUserDep = Annotated[uuid.UUID, Depends(get_current_user)]
 AvatarFile = Annotated[UploadFile, File(...)]
+
+MAX_BATCH_IDS = 100
 
 
 @router.post(
@@ -95,3 +99,55 @@ async def update_profile_avatar(
 ) -> UserResponseWrapper:
     user = await service.update_profile_avatar(current_user, file)
     return UserResponseWrapper(data=user)
+
+
+@router.get(
+    "",
+    response_model=PublicUsersResponseWrapper,
+    summary="Ver perfiles públicos por lote",
+    description="`ids` es una lista de UUID separados por coma, hasta 100. "
+    "Los inexistentes y los suspendidos no vienen en la respuesta.",
+    responses={
+        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "`ids` vacío, con un UUID inválido o con más de 100 ids"
+        )
+    },
+)
+def get_public_profiles(
+    service: UserServiceDep,
+    _current_user: CurrentUserDep,
+    ids: Annotated[str, Query(description="UUID separados por coma")],
+) -> PublicUsersResponseWrapper:
+    try:
+        user_ids = [uuid.UUID(raw.strip()) for raw in ids.split(",") if raw.strip()]
+    except ValueError:
+        raise ProblemException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            title="Error de validación",
+            detail="ids debe ser una lista de UUID separados por coma",
+        )
+    if not user_ids or len(user_ids) > MAX_BATCH_IDS:
+        raise ProblemException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            title="Error de validación",
+            detail=f"ids debe tener entre 1 y {MAX_BATCH_IDS} elementos",
+        )
+    return PublicUsersResponseWrapper(data=service.get_public_users(user_ids))
+
+
+@router.get(
+    "/{user_id}",
+    response_model=PublicUserResponseWrapper,
+    summary="Ver el perfil público de un usuario",
+    responses={
+        status.HTTP_404_NOT_FOUND: problem_response_spec(
+            "El usuario no existe o su cuenta está suspendida"
+        )
+    },
+)
+def get_public_profile(
+    user_id: uuid.UUID,
+    service: UserServiceDep,
+    _current_user: CurrentUserDep,
+) -> PublicUserResponseWrapper:
+    return PublicUserResponseWrapper(data=service.get_public_user(user_id))

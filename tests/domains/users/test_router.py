@@ -519,3 +519,128 @@ def test_user_profile_endpoints_reject_invalid_user_header(
     assert body["title"] == "No autenticado"
     assert body["detail"] == "Header X-User-Id inválido"
     assert body["instance"] == "/users/me"
+
+
+def _register(client: TestClient, name: str, email: str) -> dict:
+    response = client.post(
+        "/users",
+        json={"name": name, "email": email, "password": "ValidPassword123"},
+    )
+    assert response.status_code == 201
+    return response.json()["data"]["user"]
+
+
+def test_public_profile_returns_only_public_fields_ca2(client: TestClient) -> None:
+    """CA 2: el perfil público no expone email, rol ni otros datos privados."""
+    viewer = _register(client, "Viewer", "viewer@example.com")
+    target = _register(client, "Target", "target@example.com")
+
+    response = client.get(f"/users/{target['id']}", headers={"X-User-Id": viewer["id"]})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "data": {
+            "id": target["id"],
+            "name": "Target",
+            "avatarUrl": None,
+            "bio": None,
+        }
+    }
+
+
+def test_public_profile_requires_session(client: TestClient) -> None:
+    target = _register(client, "Target", "target@example.com")
+
+    response = client.get(f"/users/{target['id']}")
+
+    assert response.status_code == 422  # falta X-User-Id: el gateway siempre lo manda
+
+
+def test_public_profile_unknown_user_returns_404(client: TestClient) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    response = client.get(f"/users/{uuid.uuid4()}", headers={"X-User-Id": viewer["id"]})
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "El perfil no está disponible"
+
+
+def test_public_profile_suspended_looks_like_unknown_ca3(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CA 3: una cuenta suspendida responde igual que una inexistente."""
+    viewer = _register(client, "Viewer", "viewer@example.com")
+    target = _register(client, "Target", "target@example.com")
+    monkeypatch.setattr(
+        "app.domains.users.services.is_suspended",
+        lambda user: str(user.id) == target["id"],
+    )
+
+    suspended = client.get(
+        f"/users/{target['id']}", headers={"X-User-Id": viewer["id"]}
+    )
+    unknown = client.get(f"/users/{uuid.uuid4()}", headers={"X-User-Id": viewer["id"]})
+
+    assert suspended.status_code == unknown.status_code == 404
+    assert suspended.json()["detail"] == unknown.json()["detail"]
+    assert suspended.json()["title"] == unknown.json()["title"]
+
+
+def test_public_profiles_batch_skips_unknown_and_suspended(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+    ana = _register(client, "Ana", "ana@example.com")
+    beto = _register(client, "Beto", "beto@example.com")
+    monkeypatch.setattr(
+        "app.domains.users.services.is_suspended",
+        lambda user: str(user.id) == beto["id"],
+    )
+
+    ids = ",".join([ana["id"], beto["id"], str(uuid.uuid4()), ana["id"]])
+    response = client.get(
+        "/users", params={"ids": ids}, headers={"X-User-Id": viewer["id"]}
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [u["id"] for u in data] == [ana["id"]]
+    assert set(data[0]) == {"id", "name", "avatarUrl", "bio"}
+
+
+@pytest.mark.parametrize("ids", ["", "not-a-uuid", f"{uuid.uuid4()},oops"])
+def test_public_profiles_batch_rejects_bad_ids(client: TestClient, ids: str) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    response = client.get(
+        "/users", params={"ids": ids}, headers={"X-User-Id": viewer["id"]}
+    )
+
+    assert response.status_code == 422
+
+
+def test_public_profiles_batch_caps_at_100_ids(client: TestClient) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    ok = client.get(
+        "/users",
+        params={"ids": ",".join(str(uuid.uuid4()) for _ in range(100))},
+        headers={"X-User-Id": viewer["id"]},
+    )
+    too_many = client.get(
+        "/users",
+        params={"ids": ",".join(str(uuid.uuid4()) for _ in range(101))},
+        headers={"X-User-Id": viewer["id"]},
+    )
+
+    assert ok.status_code == 200
+    assert too_many.status_code == 422
+
+
+def test_users_me_is_not_shadowed_by_public_profile_route(client: TestClient) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    response = client.get("/users/me", headers={"X-User-Id": viewer["id"]})
+
+    assert response.status_code == 200
+    assert response.json()["data"]["email"] == "viewer@example.com"
