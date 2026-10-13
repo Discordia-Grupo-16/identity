@@ -8,6 +8,7 @@ from app.core.logging import logger, setup_logging
 from app.domains.monitoring.router import router as monitoring_router
 from app.domains.sessions.router import router as sessions_router
 from app.domains.users.router import router as users_router
+from app.integrations.cloudinary import init_cloudinary
 
 
 @asynccontextmanager
@@ -15,6 +16,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan: logging setup and startup/shutdown lifecycle."""
     setup_logging()
     logger.info("Starting Discordia Identity Service")
+    init_cloudinary()
     yield
     logger.info("Stopping Discordia Identity Service")
 

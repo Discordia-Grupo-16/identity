@@ -1,13 +1,13 @@
-import os
-
 import cloudinary
-from dotenv import load_dotenv
+from fastapi.security import api_key
 
-load_dotenv()
+from app.core.config import get_settings
 
-cloudinary.config(
-    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-    api_key=os.getenv("CLOUDINARY_API_KEY"),
-    api_secret=os.getenv("CLOUDINARY_API_SECRET"),
-    secure=True,
-)
+def init_cloudinary():
+    settings = get_settings()
+    cloudinary.config(
+        cloud_name = settings.CLOUDINARY_CLOUD_NAME,
+        api_key = settings.CLOUDINARY_API_KEY,
+        api_secret = settings.CLOUDINARY_API_SECRET,
+        secure=True
+    )
