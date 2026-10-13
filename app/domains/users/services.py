@@ -6,12 +6,12 @@ import cloudinary.uploader
 from fastapi import UploadFile, status
 
 from app.core.error import ProblemException
+from app.core.logging import logger
 from app.core.security import (
     create_access_token,
     create_refresh_token,
     get_password_hash,
 )
-from app.core.logging import logger
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 from app.domains.users.schemas import (
