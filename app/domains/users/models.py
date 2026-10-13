@@ -13,7 +13,6 @@ class User(SQLModel, table=True):
     hashed_password: str = Field(nullable=False)
     role: str = Field(default="user", nullable=False)
     avatar_url: str | None = Field(default=None, nullable=True)
-    avatar_public_id: str | None = Field(default=None, nullable=True)
     bio: str | None = Field(default=None, max_length=300, nullable=True)
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),

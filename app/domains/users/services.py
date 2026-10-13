@@ -1,3 +1,4 @@
+import time
 import uuid
 
 import cloudinary.uploader
@@ -126,11 +127,13 @@ class UserService:
         try:
             upload_result = cloudinary.uploader.upload(
                 content,
-                folder="discordia/avatars",
+                public_id=f"discordia/avatars/{str(user_id)}",
+                overwrite=True,
+                invalidate=True,
             )
 
-            image_url = upload_result.get("secure_url")
-            image_public_id = upload_result.get("public_id")
+            base_url = upload_result.get("secure_url")
+            image_url = f"{base_url}?t={int(time.time())}"
 
         except Exception:
             raise ProblemException(
@@ -139,14 +142,7 @@ class UserService:
                 detail="Error al subir la imagen a la nube.",
             )
 
-        if user.avatar_public_id is not None:
-            try:
-                cloudinary.uploader.destroy(user.avatar_public_id)
-            except Exception:
-                pass
-
         user.avatar_url = image_url
-        user.avatar_public_id = image_public_id
         updated_user = self.repository.update(user)
 
         return user_to_user_response(updated_user)
