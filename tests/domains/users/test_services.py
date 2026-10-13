@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -33,8 +34,12 @@ def _service(users: list[User]) -> UserService:
     return UserService(repository)
 
 
-def test_is_suspended_is_false_while_the_field_does_not_exist() -> None:
+def test_is_suspended_reflects_suspended_at() -> None:
+    suspended = _user()
+    suspended.suspended_at = datetime.now(timezone.utc)
+
     assert is_suspended(_user()) is False
+    assert is_suspended(suspended) is True
 
 
 def test_user_to_public_response_exposes_only_public_fields() -> None:
@@ -64,11 +69,9 @@ def test_get_public_user_unknown_raises_404() -> None:
     assert exc.value.detail_message == "El perfil no está disponible"
 
 
-def test_get_public_user_suspended_raises_the_same_404(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_get_public_user_suspended_raises_the_same_404() -> None:
     user = _user()
-    monkeypatch.setattr("app.domains.users.services.is_suspended", lambda _u: True)
+    user.suspended_at = datetime.now(timezone.utc)
 
     with pytest.raises(ProblemException) as exc:
         _service([user]).get_public_user(user.id)
@@ -87,13 +90,9 @@ def test_get_public_users_collapses_duplicate_ids() -> None:
     service.repository.get_by_ids.assert_called_once_with([user.id])
 
 
-def test_get_public_users_skips_suspended_and_unknown(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_get_public_users_skips_suspended_and_unknown() -> None:
     ana, beto = _user("Ana"), _user("Beto")
-    monkeypatch.setattr(
-        "app.domains.users.services.is_suspended", lambda u: u.id == beto.id
-    )
+    beto.suspended_at = datetime.now(timezone.utc)
 
     result = _service([ana, beto]).get_public_users([ana.id, beto.id, uuid.uuid4()])
 

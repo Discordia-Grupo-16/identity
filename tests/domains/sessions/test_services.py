@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -69,6 +70,59 @@ def test_service_login_user_not_found(user_and_services):
     assert (
         exc_info.value.detail_message
         == "El correo electrónico o la contraseña son incorrectos"
+    )
+
+
+def _suspend(session: Session, user: User) -> None:
+    user.suspended_at = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+
+
+def test_service_login_suspended_user_returns_403_scrum81_ca1(
+    user_and_services, session: Session
+):
+    created_user, service = user_and_services
+    _suspend(session, created_user)
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.login(LoginRequest(email=created_user.email, password="ValidPass123"))
+    assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+    assert exc_info.value.title == "Cuenta suspendida"
+
+
+def test_service_login_suspended_user_wrong_password_returns_401(
+    user_and_services, session: Session
+):
+    """The 403 must not leak the account status to someone without the password."""
+    created_user, service = user_and_services
+    _suspend(session, created_user)
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.login(
+            LoginRequest(email=created_user.email, password="WrongPassword999")
+        )
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.title == "Credenciales inválidas"
+
+
+def test_service_refresh_rejected_for_suspended_user_scrum81_ca2(
+    user_and_services, session: Session
+):
+    created_user, service = user_and_services
+    login_result = service.login(
+        LoginRequest(email=created_user.email, password="ValidPass123")
+    )
+    _suspend(session, created_user)
+
+    with pytest.raises(ProblemException) as exc_info:
+        service.refresh_session(
+            RefreshSessionRequest(refreshToken=login_result.refreshToken)
+        )
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.title == "Sesión expirada"
+    assert (
+        exc_info.value.detail_message == "La sesión ha expirado o ha sido revocada"
     )
 
 

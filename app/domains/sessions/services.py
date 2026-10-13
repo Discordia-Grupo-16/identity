@@ -22,6 +22,7 @@ from app.domains.sessions.schemas import (
 )
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
+from app.domains.users.services import is_suspended
 from app.integrations.redis import TokenRevocationStore
 
 
@@ -96,6 +97,15 @@ class SessionService:
                 detail="El correo electrónico o la contraseña son incorrectos",
             )
 
+        # Checked after the password so an account's status is not revealed to
+        # someone who does not know its credentials.
+        if is_suspended(user):
+            raise ProblemException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                title="Cuenta suspendida",
+                detail="Tu cuenta está suspendida. Si creés que es un error, contactá al equipo de Discordia.",
+            )
+
         return self.create_session_for_user(user)
 
     def refresh_session(self, request: RefreshSessionRequest) -> AuthResult:
@@ -124,6 +134,15 @@ class SessionService:
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 title="Sesión inválida",
                 detail="Usuario no encontrado",
+            )
+        # Closes a race: a refresh that read the session just before the
+        # suspension revoked it would otherwise mint an access token that is
+        # not in the denylist.
+        if is_suspended(user):
+            raise ProblemException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                title="Sesión expirada",
+                detail="La sesión ha expirado o ha sido revocada",
             )
 
         settings = get_settings()
