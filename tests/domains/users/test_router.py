@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import Coroutine
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -252,17 +254,51 @@ def test_update_logged_user_profile_avatar_success(client: TestClient) -> None:
         response = client.put(
             "/users/me/avatar",
             headers={"X-User-Id": str(user_id)},
-            files={"file": ("avatar.png", b"fake png content", "image/png")},
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
         )
 
     assert response.status_code == 200
     user = response.json()["data"]
     assert user["id"] == str(user_id)
     assert user["email"] == "profile.user@example.com"
-    assert (
-        user["avatarUrl"]
-        == "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png"
+    avatar_url = user["avatarUrl"]
+    assert avatar_url.startswith(
+        "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png?t="
     )
+    assert avatar_url.rsplit("?t=", 1)[1].isdigit()
+
+
+@pytest.mark.parametrize(
+    ("filename", "content_type", "content"),
+    [
+        ("avatar.jpg", "image/jpeg", b"\xff\xd8\xff"),
+        ("avatar.webp", "image/webp", b"RIFF\x00\x00\x00\x00WEBP"),
+    ],
+)
+def test_update_logged_user_profile_avatar_accepts_supported_formats(
+    client: TestClient,
+    filename: str,
+    content_type: str,
+    content: bytes,
+) -> None:
+    """Verify that JPEG and WebP files are accepted based on their content."""
+    user_id = _register_user(client)
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        mock_upload.return_value = {
+            "secure_url": f"https://res.cloudinary.com/demo/image/upload/{filename}"
+        }
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": (filename, content, content_type)},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["avatarUrl"].startswith(
+        f"https://res.cloudinary.com/demo/image/upload/{filename}?t="
+    )
+    mock_upload.assert_called_once()
 
 
 def test_update_logged_user_profile_avatar_rejects_unsupported_format(
@@ -320,7 +356,7 @@ def test_update_logged_user_profile_avatar_handles_cloudinary_error(
         response = client.put(
             "/users/me/avatar",
             headers={"X-User-Id": str(user_id)},
-            files={"file": ("avatar.png", b"fake png content", "image/png")},
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
         )
 
     assert response.status_code == 503
@@ -330,6 +366,36 @@ def test_update_logged_user_profile_avatar_handles_cloudinary_error(
     assert body["detail"] == "Error al subir la imagen a la nube."
     assert body["instance"] == "/users/me/avatar"
     mock_upload.assert_called_once()
+
+
+def test_update_logged_user_profile_avatar_handles_cloudinary_timeout(
+    client: TestClient,
+) -> None:
+    """Verify that a Cloudinary timeout returns a gateway timeout response."""
+    user_id = _register_user(client)
+
+    async def raise_timeout(
+        awaitable: Coroutine[Any, Any, Any], timeout: float
+    ) -> None:
+        awaitable.close()
+        raise TimeoutError
+
+    with patch(
+        "app.domains.users.services.asyncio.wait_for",
+        side_effect=raise_timeout,
+    ):
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
+
+    assert response.status_code == 504
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Tiempo de espera agotado"
+    assert body["detail"] == "La subida de la imagen tardó demasiado tiempo."
+    assert body["instance"] == "/users/me/avatar"
 
 
 def test_get_logged_user_profile_returns_not_found_for_unknown_user(
