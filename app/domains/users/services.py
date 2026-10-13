@@ -47,7 +47,8 @@ def _is_valid_image_type(content) -> bool:
     if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
         return True
     return False
-  
+
+
 def user_to_public_response(user: User) -> PublicUserResponse:
     return PublicUserResponse(
         id=user.id,
