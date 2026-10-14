@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -443,16 +444,21 @@ def test_public_profile_unknown_user_returns_404(client: TestClient) -> None:
     assert response.json()["detail"] == "El perfil no está disponible"
 
 
+def _suspend(session: Session, user_id: str) -> None:
+    user = session.get(User, uuid.UUID(user_id))
+    assert user is not None
+    user.suspended_at = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+
+
 def test_public_profile_suspended_looks_like_unknown_ca3(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, session: Session
 ) -> None:
     """CA 3: una cuenta suspendida responde igual que una inexistente."""
     viewer = _register(client, "Viewer", "viewer@example.com")
     target = _register(client, "Target", "target@example.com")
-    monkeypatch.setattr(
-        "app.domains.users.services.is_suspended",
-        lambda user: str(user.id) == target["id"],
-    )
+    _suspend(session, target["id"])
 
     suspended = client.get(
         f"/users/{target['id']}", headers={"X-User-Id": viewer["id"]}
@@ -465,15 +471,12 @@ def test_public_profile_suspended_looks_like_unknown_ca3(
 
 
 def test_public_profiles_batch_skips_unknown_and_suspended(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, session: Session
 ) -> None:
     viewer = _register(client, "Viewer", "viewer@example.com")
     ana = _register(client, "Ana", "ana@example.com")
     beto = _register(client, "Beto", "beto@example.com")
-    monkeypatch.setattr(
-        "app.domains.users.services.is_suspended",
-        lambda user: str(user.id) == beto["id"],
-    )
+    _suspend(session, beto["id"])
 
     ids = ",".join([ana["id"], beto["id"], str(uuid.uuid4()), ana["id"]])
     response = client.get(
