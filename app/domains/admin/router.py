@@ -104,3 +104,31 @@ def suspend_user(
     service: UserSuspensionServiceDep,
 ) -> AdminUserEnvelope:
     return service.suspend(user_id, staff_id, correlation_id)
+
+
+@router.delete(
+    "/{user_id}/suspension",
+    response_model=AdminUserEnvelope,
+    summary="Reactivar una cuenta suspendida (backoffice)",
+    responses={
+        http_status.HTTP_403_FORBIDDEN: problem_response_spec(
+            "El usuario autenticado no tiene rol de staff"
+        ),
+        http_status.HTTP_404_NOT_FOUND: problem_response_spec(
+            "No existe un usuario con ese id"
+        ),
+        http_status.HTTP_409_CONFLICT: problem_response_spec(
+            "La cuenta no está suspendida"
+        ),
+        http_status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "`user_id` no es un UUID"
+        ),
+    },
+)
+def reactivate_user(
+    user_id: uuid.UUID,
+    staff_id: Annotated[uuid.UUID, Depends(get_current_user)],
+    correlation_id: Annotated[str | None, Depends(get_correlation_id)],
+    service: UserSuspensionServiceDep,
+) -> AdminUserEnvelope:
+    return service.reactivate(user_id, staff_id, correlation_id)

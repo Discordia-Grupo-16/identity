@@ -429,3 +429,186 @@ def test_suspended_user_refresh_is_rejected_scrum81_ca2(
 
     assert response.status_code == 401
     assert len(revocations.revoked) == 1
+
+
+def test_reactivate_user_returns_active_admin_user_scrum82_ca1(
+    client: TestClient, session: Session, publisher, revocations
+):
+    user = make_user(session, "ana@example.com", "Ana", suspended=True)
+
+    response = client.delete(suspension_url(user.id), headers=SUSPEND_HEADERS)
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert set(data) == ADMIN_USER_FIELDS
+    assert data["id"] == str(user.id)
+    assert data["status"] == "active"
+    session.refresh(user)
+    assert user.suspended_at is None
+    assert publisher.events == [
+        (
+            "identity.user.reactivated",
+            {"userId": str(user.id), "reactivatedBy": STAFF_HEADERS["X-User-Id"]},
+            CORRELATION,
+        )
+    ]
+    # Reactivating never touches the denylist.
+    assert revocations.revoked == []
+
+
+def test_reactivate_user_invalid_correlation_header_publishes_with_none(
+    client: TestClient, session: Session, publisher, revocations
+):
+    user = make_user(session, "ana@example.com", "Ana", suspended=True)
+
+    response = client.delete(
+        suspension_url(user.id),
+        headers=STAFF_HEADERS | {"X-Correlation-Id": "not-a-uuid"},
+    )
+
+    assert response.status_code == 200
+    assert [e[2] for e in publisher.events] == [None]
+
+
+def test_reactivated_user_can_login_again_scrum82_ca1(
+    client: TestClient, publisher, revocations
+):
+    user_id, _ = register_and_login(client, "ana@example.com")
+    client.post(suspension_url(user_id), headers=STAFF_HEADERS)
+    credentials = {"email": "ana@example.com", "password": PASSWORD}
+    assert client.post("/sessions", json=credentials).status_code == 403
+
+    reactivation = client.delete(suspension_url(user_id), headers=STAFF_HEADERS)
+    login = client.post("/sessions", json=credentials)
+
+    assert reactivation.status_code == 200
+    assert login.status_code == 200
+
+
+def test_reactivated_user_old_refresh_token_stays_revoked_scrum82(
+    client: TestClient, publisher, revocations
+):
+    user_id, refresh_token = register_and_login(client, "ana@example.com")
+    client.post(suspension_url(user_id), headers=STAFF_HEADERS)
+
+    client.delete(suspension_url(user_id), headers=STAFF_HEADERS)
+    response = client.post("/sessions/refresh", json={"refreshToken": refresh_token})
+
+    assert response.status_code == 401
+
+
+def test_reactivated_user_public_profile_is_back_scrum82_ca1(
+    client: TestClient, publisher, revocations
+):
+    user_id, _ = register_and_login(client, "ana@example.com")
+    viewer = {"X-User-Id": str(uuid.uuid4())}
+    client.post(suspension_url(user_id), headers=STAFF_HEADERS)
+    assert client.get(f"/users/{user_id}", headers=viewer).status_code == 404
+
+    client.delete(suspension_url(user_id), headers=STAFF_HEADERS)
+
+    assert client.get(f"/users/{user_id}", headers=viewer).status_code == 200
+    batch = client.get("/users", params={"ids": user_id}, headers=viewer)
+    assert [u["id"] for u in batch.json()["data"]] == [user_id]
+
+
+def test_reactivate_forbidden_for_non_staff_scrum82_ca2(
+    client: TestClient, session: Session, publisher, revocations
+):
+    user = make_user(session, "ana@example.com", "Ana", suspended=True)
+
+    response = client.delete(
+        suspension_url(user.id),
+        headers={"X-User-Id": str(uuid.uuid4()), "X-User-Role": "user"},
+    )
+
+    assert response.status_code == 403
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["title"] == "Acceso denegado"
+    session.refresh(user)
+    assert user.suspended_at is not None
+    assert publisher.events == []
+
+
+def test_reactivate_forbidden_without_role_header_scrum82_ca2(
+    client: TestClient, session: Session, publisher, revocations
+):
+    user = make_user(session, "ana@example.com", "Ana", suspended=True)
+
+    response = client.delete(
+        suspension_url(user.id), headers={"X-User-Id": str(uuid.uuid4())}
+    )
+
+    assert response.status_code == 403
+    session.refresh(user)
+    assert user.suspended_at is not None
+    assert publisher.events == []
+
+
+def test_reactivate_forbidden_takes_precedence_over_invalid_id(
+    client: TestClient, publisher, revocations
+):
+    response = client.delete(
+        suspension_url("no-es-uuid"),
+        headers={"X-User-Id": str(uuid.uuid4()), "X-User-Role": "user"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_reactivate_user_invalid_id_returns_422_for_staff(
+    client: TestClient, publisher, revocations
+):
+    response = client.delete(suspension_url("no-es-uuid"), headers=STAFF_HEADERS)
+
+    assert response.status_code == 422
+
+
+def test_reactivate_unknown_user_returns_404(
+    client: TestClient, publisher, revocations
+):
+    response = client.delete(suspension_url(uuid.uuid4()), headers=STAFF_HEADERS)
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    assert publisher.events == []
+
+
+def test_reactivate_active_user_returns_409_without_event(
+    client: TestClient, session: Session, publisher, revocations
+):
+    user = make_user(session, "ana@example.com", "Ana")
+
+    response = client.delete(suspension_url(user.id), headers=STAFF_HEADERS)
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["title"] == "Cuenta no suspendida"
+    assert response.json()["detail"] == "La cuenta no está suspendida."
+    assert publisher.events == []
+
+
+def test_reactivate_staff_account_returns_409_without_event(
+    client: TestClient, session: Session, publisher, revocations
+):
+    staff = make_user(session, "staff@example.com", "Staff")
+    staff.role = "staff"
+    session.add(staff)
+    session.commit()
+
+    response = client.delete(suspension_url(staff.id), headers=STAFF_HEADERS)
+
+    assert response.status_code == 409
+    assert publisher.events == []
+
+
+def test_reactivate_twice_second_returns_409_with_one_event(
+    client: TestClient, session: Session, publisher, revocations
+):
+    user = make_user(session, "ana@example.com", "Ana", suspended=True)
+
+    first = client.delete(suspension_url(user.id), headers=STAFF_HEADERS)
+    second = client.delete(suspension_url(user.id), headers=STAFF_HEADERS)
+
+    assert (first.status_code, second.status_code) == (200, 409)
+    assert len(publisher.events) == 1

@@ -14,7 +14,7 @@ from app.domains.admin.schemas import (
     UserStatus,
 )
 from app.domains.users.models import User
-from app.integrations.events import USER_SUSPENDED, EventPublisher
+from app.integrations.events import USER_REACTIVATED, USER_SUSPENDED, EventPublisher
 from app.integrations.redis import TokenRevocationStore
 
 
@@ -104,6 +104,38 @@ class UserSuspensionService:
         self.publisher.publish(
             USER_SUSPENDED,
             {"userId": str(user_id), "suspendedBy": str(staff_id)},
+            correlation_id,
+        )
+
+        refreshed = self.repository.get_by_id(user_id)
+        assert refreshed is not None
+        return AdminUserEnvelope(data=user_to_admin_response(refreshed))
+
+    def reactivate(
+        self,
+        user_id: uuid.UUID,
+        staff_id: uuid.UUID,
+        correlation_id: str | None,
+    ) -> AdminUserEnvelope:
+        # Order matters (E3): 404 -> conditional UPDATE (409) -> publish. Sessions and the
+        # denylist are not touched: the user logs in again. A staff account is never
+        # suspended, so it gets the 409 without an extra rule.
+        if self.repository.get_by_id(user_id) is None:
+            raise ProblemException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                title="Usuario no encontrado",
+                detail=f"No existe un usuario con id {user_id}",
+            )
+        if not self.repository.reactivate(user_id):
+            raise ProblemException(
+                status_code=status.HTTP_409_CONFLICT,
+                title="Cuenta no suspendida",
+                detail="La cuenta no está suspendida.",
+            )
+
+        self.publisher.publish(
+            USER_REACTIVATED,
+            {"userId": str(user_id), "reactivatedBy": str(staff_id)},
             correlation_id,
         )
 

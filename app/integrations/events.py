@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 PRODUCER = "identity"
 USER_SUSPENDED = "identity.user.suspended"
+USER_REACTIVATED = "identity.user.reactivated"
 
 
 class EventPublisher(Protocol):

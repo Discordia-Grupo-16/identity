@@ -239,3 +239,40 @@ def test_suspend_twice_only_the_first_wins(session: Session):
 
     assert first == ["jti-1"]
     assert second is None
+
+
+def test_reactivate_clears_suspended_at(session: Session):
+    user = make_user(session, "a@example.com", "A", suspended=True)
+    revoked = make_session(session, user, "jti-1", revoked=True)
+
+    result = AdminUserRepository(session).reactivate(user.id)
+
+    assert result is True
+    session.refresh(user)
+    session.refresh(revoked)
+    assert user.suspended_at is None
+    # Reactivating never un-revokes sessions: the user logs in again.
+    assert revoked.is_revoked is True
+
+
+def test_reactivate_active_user_returns_false(session: Session):
+    user = make_user(session, "a@example.com", "A")
+
+    assert AdminUserRepository(session).reactivate(user.id) is False
+    session.refresh(user)
+    assert user.suspended_at is None
+
+
+def test_reactivate_unknown_user_returns_false(session: Session):
+    assert AdminUserRepository(session).reactivate(uuid.uuid4()) is False
+
+
+def test_reactivate_twice_only_the_first_wins(session: Session):
+    user = make_user(session, "a@example.com", "A", suspended=True)
+    repository = AdminUserRepository(session)
+
+    first = repository.reactivate(user.id)
+    second = repository.reactivate(user.id)
+
+    assert first is True
+    assert second is False

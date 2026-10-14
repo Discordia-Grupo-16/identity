@@ -86,3 +86,21 @@ class AdminUserRepository:
 
         self.session.commit()
         return jtis
+
+    def reactivate(self, user_id: uuid.UUID) -> bool:
+        """Clear the suspension. False if the account is active or does not exist.
+
+        Same conditional UPDATE as suspend (E4): of two concurrent calls only one
+        updates the row. Sessions are not touched: they stay revoked.
+        """
+        result = self.session.exec(
+            update(User)
+            .where(col(User.id) == user_id, col(User.suspended_at).is_not(None))
+            .values(suspended_at=None)
+        )
+        if result.rowcount == 0:
+            self.session.rollback()
+            return False
+
+        self.session.commit()
+        return True

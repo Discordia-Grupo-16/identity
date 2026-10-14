@@ -95,6 +95,7 @@ En la nube se corre el mismo comando como tarea única (one-off) sobre la imagen
 | Evento | Cuándo | `data` |
 | --- | --- | --- |
 | `identity.user.suspended` | El staff suspende una cuenta (`POST /admin/users/{user_id}/suspension`) | `{ userId, suspendedBy }` |
+| `identity.user.reactivated` | El staff reactiva una cuenta suspendida (`DELETE /admin/users/{user_id}/suspension`) | `{ userId, reactivatedBy }` |
 
 El orden es: se marca la cuenta y se revocan sus sesiones en la misma transacción, después se agregan los `jti` al denylist de Redis y recién al final se publica. El `correlationId` del evento sale del header `X-Correlation-Id` del gateway, si es un UUID válido.
 
