@@ -89,7 +89,9 @@ def update_profile(
     responses={
         status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
             "Formato o tamaño de archivo no soportado"
-        )
+        ),
+        status.HTTP_503_SERVICE_UNAVAILABLE: problem_response_spec("Servicio de almacenamiento (Cloudinary) no disponible"),
+        status.HTTP_504_GATEWAY_TIMEOUT: problem_response_spec("Tiempo de espera agotado al subir el avatar")
     },
 )
 async def update_profile_avatar(
