@@ -1,8 +1,8 @@
 import uuid
 from collections.abc import Coroutine
+from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import patch
-from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -320,6 +320,28 @@ def test_update_logged_user_profile_avatar_rejects_unsupported_format(
     assert body["title"] == "Formato de archivo no soportado"
     assert body["detail"] == "Use JPEG, PNG o WebP."
     assert body["instance"] == "/users/me/avatar"
+
+
+def test_update_logged_user_profile_avatar_rejects_invalid_magic_bytes(
+    client: TestClient,
+) -> None:
+    """Verify that a misleading Content-Type cannot bypass image validation."""
+    user_id = _register_user(client)
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"no soy una imagen real", "image/png")},
+        )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Formato de archivo no soportado"
+    assert body["detail"] == "Use JPEG, PNG o WebP."
+    assert body["instance"] == "/users/me/avatar"
+    mock_upload.assert_not_called()
 
 
 def test_update_logged_user_profile_avatar_rejects_empty_file(
