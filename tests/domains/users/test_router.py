@@ -7,7 +7,6 @@ from unittest.mock import ANY, patch
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
-
 from app.core.security import decode_access_token, verify_password
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
@@ -218,6 +217,59 @@ def test_get_logged_user_profile_success(client: TestClient) -> None:
     assert user["bio"] is None
     assert "password" not in user
     assert "hashed_password" not in user
+
+
+def test_get_logged_user_profile_includes_uploaded_avatar(client: TestClient) -> None:
+    """Verify an avatar upload is visible in the logged-in user's profile."""
+    registration = client.post(
+        "/users",
+        json={
+            "name": "Avatar User",
+            "email": "avatar.user@example.com",
+            "password": "ValidPassword123",
+        },
+    )
+    assert registration.status_code == 201
+
+    login = client.post(
+        "/sessions",
+        json={
+            "email": "avatar.user@example.com",
+            "password": "ValidPassword123",
+        },
+    )
+    assert login.status_code == 200
+    user_id = uuid.UUID(login.json()["data"]["user"]["id"])
+    headers = {"X-User-Id": str(user_id)}
+    image_content = b"\x89PNG\r\n\x1a\n"
+    base_avatar_url = (
+        f"https://res.cloudinary.com/demo/image/upload/discordia/avatars/{user_id}"
+    )
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        mock_upload.return_value = {"secure_url": base_avatar_url}
+        upload = client.put(
+            "/users/me/avatar",
+            headers=headers,
+            files={"file": ("avatar.png", image_content, "image/png")},
+        )
+
+    assert upload.status_code == 200
+    mock_upload.assert_called_once_with(
+        image_content,
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
+
+    profile = client.get("/users/me", headers=headers)
+
+    assert profile.status_code == 200
+    data = profile.json()["data"]
+    assert data["id"] == str(user_id)
+    assert data["avatarUrl"] == upload.json()["data"]["avatarUrl"]
+    assert data["avatarUrl"].startswith(base_avatar_url + "?t=")
 
 
 def test_update_logged_user_profile_success(client: TestClient) -> None:
