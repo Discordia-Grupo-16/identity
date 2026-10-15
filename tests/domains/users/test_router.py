@@ -7,6 +7,7 @@ from unittest.mock import ANY, patch
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
+
 from app.core.security import decode_access_token, verify_password
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
