@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Coroutine
 from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -267,6 +267,13 @@ def test_update_logged_user_profile_avatar_success(client: TestClient) -> None:
         "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png?t="
     )
     assert avatar_url.rsplit("?t=", 1)[1].isdigit()
+    mock_upload.assert_called_once_with(
+        ANY,
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
 
 
 @pytest.mark.parametrize(
@@ -299,7 +306,13 @@ def test_update_logged_user_profile_avatar_accepts_supported_formats(
     assert response.json()["data"]["avatarUrl"].startswith(
         f"https://res.cloudinary.com/demo/image/upload/{filename}?t="
     )
-    mock_upload.assert_called_once()
+    mock_upload.assert_called_once_with(
+        content,
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
 
 
 def test_update_logged_user_profile_avatar_rejects_unsupported_format(
@@ -388,7 +401,13 @@ def test_update_logged_user_profile_avatar_handles_cloudinary_error(
     assert body["title"] == "Servicio no disponible"
     assert body["detail"] == "Error al subir la imagen a la nube."
     assert body["instance"] == "/users/me/avatar"
-    mock_upload.assert_called_once()
+    mock_upload.assert_called_once_with(
+        b"\x89PNG\r\n\x1a\n",
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
 
 
 def test_update_logged_user_profile_avatar_handles_cloudinary_timeout(
