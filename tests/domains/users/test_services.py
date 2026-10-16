@@ -34,12 +34,18 @@ def _service(users: list[User]) -> UserService:
     return UserService(repository)
 
 
-def test_is_suspended_reflects_suspended_at() -> None:
-    suspended = _user()
-    suspended.suspended_at = datetime.now(timezone.utc)
+def _suspended_user(name: str = "Ana") -> User:
+    user = _user(name)
+    user.suspended_at = datetime.now(timezone.utc)
+    return user
 
+
+def test_is_suspended_is_true_when_suspended_at_is_set() -> None:
+    assert is_suspended(_suspended_user()) is True
+
+
+def test_is_suspended_is_false_when_suspended_at_is_null() -> None:
     assert is_suspended(_user()) is False
-    assert is_suspended(suspended) is True
 
 
 def test_user_to_public_response_exposes_only_public_fields() -> None:
@@ -70,8 +76,7 @@ def test_get_public_user_unknown_raises_404() -> None:
 
 
 def test_get_public_user_suspended_raises_the_same_404() -> None:
-    user = _user()
-    user.suspended_at = datetime.now(timezone.utc)
+    user = _suspended_user()
 
     with pytest.raises(ProblemException) as exc:
         _service([user]).get_public_user(user.id)
@@ -91,8 +96,7 @@ def test_get_public_users_collapses_duplicate_ids() -> None:
 
 
 def test_get_public_users_skips_suspended_and_unknown() -> None:
-    ana, beto = _user("Ana"), _user("Beto")
-    beto.suspended_at = datetime.now(timezone.utc)
+    ana, beto = _user("Ana"), _suspended_user("Beto")
 
     result = _service([ana, beto]).get_public_users([ana.id, beto.id, uuid.uuid4()])
 

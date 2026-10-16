@@ -452,6 +452,14 @@ def test_public_profile_unknown_user_returns_404(client: TestClient) -> None:
     assert response.json()["detail"] == "El perfil no está disponible"
 
 
+def _suspend(session: Session, user_id: str) -> None:
+    user = session.get(User, uuid.UUID(user_id))
+    assert user is not None
+    user.suspended_at = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+
+
 def test_public_profile_suspended_looks_like_unknown_ca3(
     client: TestClient, session: Session
 ) -> None:
