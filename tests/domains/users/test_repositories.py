@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime, timezone
 
-from sqlmodel import Session
+from sqlmodel import Session, text
 
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
@@ -37,3 +38,47 @@ def test_get_by_ids_with_empty_list_returns_nothing(session: Session) -> None:
     _create(repo, "Ana")
 
     assert repo.get_by_ids([]) == []
+
+
+def test_read_suspended_at_for_share_is_none_for_an_active_user(
+    session: Session,
+) -> None:
+    repo = UserRepository(session)
+    ana = _create(repo, "Ana")
+
+    assert repo.read_suspended_at_for_share(ana.id) is None
+
+
+def test_read_suspended_at_for_share_is_none_for_an_unknown_user(
+    session: Session,
+) -> None:
+    assert UserRepository(session).read_suspended_at_for_share(uuid.uuid4()) is None
+
+
+def test_read_suspended_at_for_share_sees_a_suspension_committed_elsewhere(
+    session: Session,
+) -> None:
+    repo = UserRepository(session)
+    ana = _create(repo, "Ana")
+    assert repo.get_by_id(ana.id).suspended_at is None  # loaded in the identity map
+
+    now = datetime.now(timezone.utc)
+    session.exec(
+        text("UPDATE users SET suspended_at = :now WHERE id = :id").bindparams(
+            now=now, id=ana.id
+        )
+    )
+    session.commit()
+
+    assert repo.read_suspended_at_for_share(ana.id) is not None
+
+
+def test_read_suspended_at_for_share_leaves_no_transaction_open(
+    session: Session,
+) -> None:
+    repo = UserRepository(session)
+    ana = _create(repo, "Ana")
+
+    repo.read_suspended_at_for_share(ana.id)
+
+    assert not session.in_transaction()
