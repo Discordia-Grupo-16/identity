@@ -211,9 +211,7 @@ def test_suspend_already_suspended_returns_none_and_touches_nothing(session: Ses
     session.refresh(user)
     suspended_at = user.suspended_at
 
-    result = AdminUserRepository(session).suspend(
-        user.id, datetime.now(timezone.utc)
-    )
+    result = AdminUserRepository(session).suspend(user.id, datetime.now(timezone.utc))
 
     assert result is None
     session.refresh(user)

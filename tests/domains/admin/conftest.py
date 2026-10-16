@@ -11,9 +11,7 @@ class RecordingEventPublisher:
         self.events: list[tuple[str, dict, str | None]] = []
         self._call_log = call_log
 
-    def publish(
-        self, event_type: str, data: dict, correlation_id: str | None
-    ) -> None:
+    def publish(self, event_type: str, data: dict, correlation_id: str | None) -> None:
         self._call_log.append("publish")
         self.events.append((event_type, data, correlation_id))
 
