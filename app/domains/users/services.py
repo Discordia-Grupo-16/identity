@@ -44,7 +44,8 @@ def is_suspended(user: User) -> bool:
     """Return True if the account is suspended (`suspended_at` is set).
 
     A suspended account has no public profile (SCRUM-26, CA 3): both
-    GET /users/{id} and GET /users?ids= rely on this check.
+    GET /users/{id} and GET /users?ids= rely on this check. It also cannot
+    log in or refresh its session (SCRUM-81).
     """
     return user.suspended_at is not None
 

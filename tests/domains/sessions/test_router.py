@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -76,6 +77,30 @@ def test_login_wrong_password_ca2(client: TestClient, session: Session) -> None:
     assert body["title"] == "Credenciales inválidas"
     assert body["status"] == 401
     assert body["detail"] == "El correo electrónico o la contraseña son incorrectos"
+    assert body["instance"] == "/sessions"
+
+
+def test_login_suspended_user_returns_problem_json_403(
+    client: TestClient, session: Session
+) -> None:
+    """SCRUM-81 CA1: correct credentials but suspended account -> 403."""
+    user = create_user_helper(
+        session, email="suspended@example.com", password="SecurePassword123"
+    )
+    user.suspended_at = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+
+    response = client.post(
+        "/sessions",
+        json={"email": "suspended@example.com", "password": "SecurePassword123"},
+    )
+
+    assert response.status_code == 403
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Cuenta suspendida"
+    assert body["status"] == 403
     assert body["instance"] == "/sessions"
 
 
