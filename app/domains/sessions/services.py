@@ -22,6 +22,7 @@ from app.domains.sessions.schemas import (
 )
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
+from app.domains.users.services import is_suspended
 from app.integrations.redis import TokenRevocationStore
 
 
@@ -29,6 +30,22 @@ def _is_expired(expires_at: datetime) -> bool:
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
     return expires_at < datetime.now(timezone.utc)
+
+
+def _suspended_account_error() -> ProblemException:
+    return ProblemException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        title="Cuenta suspendida",
+        detail="Tu cuenta está suspendida. Si creés que es un error, contactá al equipo de Discordia.",
+    )
+
+
+def _session_expired_error() -> ProblemException:
+    return ProblemException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        title="Sesión expirada",
+        detail="La sesión ha expirado o ha sido revocada",
+    )
 
 
 class SessionService:
@@ -43,6 +60,10 @@ class SessionService:
         self.token_revocation_store = token_revocation_store
 
     def create_session_for_user(self, user: User) -> AuthResult:
+        auth_result, _ = self._create_session(user)
+        return auth_result
+
+    def _create_session(self, user: User) -> tuple[AuthResult, UserSession]:
         settings = get_settings()
         access_jti = str(uuid.uuid4())
         refresh_jti = str(uuid.uuid4())
@@ -65,7 +86,7 @@ class SessionService:
             refresh_token_hash=rf_hash,
             expires_at=expires_at,
         )
-        self.session_repository.create(user_session)
+        user_session = self.session_repository.create(user_session)
 
         user_response = UserResponse(
             id=user.id,
@@ -77,12 +98,36 @@ class SessionService:
             createdAt=user.created_at,
         )
 
-        return AuthResult(
+        auth_result = AuthResult(
             user=user_response,
             accessToken=access_token,
             refreshToken=refresh_token,
             expiresIn=expires_in,
         )
+        return auth_result, user_session
+
+    def _revoke_if_account_suspended(self, user_session: UserSession) -> bool:
+        """Re-check the suspension after the session was committed (SCRUM-81, R17).
+
+        If the account got suspended in between, revoke this session and denylist
+        its access jti with the same TTL `suspend()` uses. Idempotent: a session
+        that `suspend()` already revoked is not revoked again, and the denylist
+        entry is just rewritten.
+        """
+        suspended_at = self.user_repository.read_suspended_at_for_share(
+            user_session.user_id
+        )
+        if suspended_at is None:
+            return False
+
+        if not user_session.is_revoked:
+            self.session_repository.revoke(user_session)
+        if self.token_revocation_store and user_session.access_token_jti:
+            self.token_revocation_store.revoke_token(
+                jti=user_session.access_token_jti,
+                ttl_seconds=get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            )
+        return True
 
     def login(self, request: LoginRequest) -> AuthResult:
         normalized_email = str(request.email).lower().strip()
@@ -96,7 +141,17 @@ class SessionService:
                 detail="El correo electrónico o la contraseña son incorrectos",
             )
 
-        return self.create_session_for_user(user)
+        # Checked after the password so an account's status is not revealed to
+        # someone who does not know its credentials.
+        if is_suspended(user):
+            raise _suspended_account_error()
+
+        auth_result, user_session = self._create_session(user)
+        # R17: the suspension may have committed after the check above and before
+        # our session existed, so `suspend()` did not see it. Re-check now.
+        if self._revoke_if_account_suspended(user_session):
+            raise _suspended_account_error()
+        return auth_result
 
     def refresh_session(self, request: RefreshSessionRequest) -> AuthResult:
         refresh_token_str = request.refreshToken.strip()
@@ -125,6 +180,11 @@ class SessionService:
                 title="Sesión inválida",
                 detail="Usuario no encontrado",
             )
+        # Closes a race: a refresh that read the session just before the
+        # suspension revoked it would otherwise mint an access token that is
+        # not in the denylist.
+        if is_suspended(user):
+            raise _session_expired_error()
 
         settings = get_settings()
         new_access_jti = str(uuid.uuid4())
@@ -143,6 +203,11 @@ class SessionService:
         session.refresh_token_hash = new_rf_hash
         session.expires_at = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
         self.session_repository.update(session)
+        # R17: the suspension may have committed after the check above, so a
+        # `suspend()` that already ran did not denylist the NEW access jti. The
+        # session now holds it, so this revokes and denylists exactly that one.
+        if self._revoke_if_account_suspended(session):
+            raise _session_expired_error()
 
         user_response = UserResponse(
             id=user.id,

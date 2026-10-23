@@ -1,9 +1,11 @@
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlmodel import Session
 
 from app.domains.admin.repositories import AdminUserRepository, escape_like
+from app.domains.sessions.models import UserSession
 from app.domains.users.models import User
 
 
@@ -24,6 +26,22 @@ def make_user(
     session.commit()
     session.refresh(user)
     return user
+
+
+def make_session(
+    session: Session, user: User, jti: str, *, revoked: bool = False
+) -> UserSession:
+    user_session = UserSession(
+        user_id=user.id,
+        access_token_jti=jti,
+        refresh_token_hash=f"h-{jti}",
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+        is_revoked=revoked,
+    )
+    session.add(user_session)
+    session.commit()
+    session.refresh(user_session)
+    return user_session
 
 
 def list_all(session: Session, **kwargs):
@@ -154,3 +172,105 @@ def test_list_users_offset_beyond_total_returns_empty_with_total(session: Sessio
 
     assert users == []
     assert total == 2
+
+
+def test_suspend_sets_suspended_at_and_revokes_active_sessions(session: Session):
+    user = make_user(session, "a@example.com", "A")
+    first = make_session(session, user, "jti-1")
+    second = make_session(session, user, "jti-2")
+    already_revoked = make_session(session, user, "jti-old", revoked=True)
+
+    jtis = AdminUserRepository(session).suspend(user.id, datetime.now(timezone.utc))
+
+    # The already revoked session is not reported: its jti was denylisted back then.
+    assert sorted(jtis or []) == ["jti-1", "jti-2"]
+    for s in (user, first, second, already_revoked):
+        session.refresh(s)
+    assert user.suspended_at is not None
+    assert [first.is_revoked, second.is_revoked, already_revoked.is_revoked] == [
+        True,
+        True,
+        True,
+    ]
+    assert first.revoked_at is not None and second.revoked_at is not None
+
+
+def test_suspend_without_sessions_returns_empty_list(session: Session):
+    user = make_user(session, "a@example.com", "A")
+
+    jtis = AdminUserRepository(session).suspend(user.id, datetime.now(timezone.utc))
+
+    assert jtis == []
+    session.refresh(user)
+    assert user.suspended_at is not None
+
+
+def test_suspend_already_suspended_returns_none_and_touches_nothing(session: Session):
+    user = make_user(session, "a@example.com", "A", suspended=True)
+    live = make_session(session, user, "jti-1")
+    session.refresh(user)
+    suspended_at = user.suspended_at
+
+    result = AdminUserRepository(session).suspend(user.id, datetime.now(timezone.utc))
+
+    assert result is None
+    session.refresh(user)
+    session.refresh(live)
+    assert user.suspended_at == suspended_at
+    assert live.is_revoked is False
+
+
+def test_suspend_unknown_user_returns_none(session: Session):
+    assert (
+        AdminUserRepository(session).suspend(uuid.uuid4(), datetime.now(timezone.utc))
+        is None
+    )
+
+
+def test_suspend_twice_only_the_first_wins(session: Session):
+    user = make_user(session, "a@example.com", "A")
+    make_session(session, user, "jti-1")
+    repository = AdminUserRepository(session)
+
+    first = repository.suspend(user.id, datetime.now(timezone.utc))
+    second = repository.suspend(user.id, datetime.now(timezone.utc))
+
+    assert first == ["jti-1"]
+    assert second is None
+
+
+def test_reactivate_clears_suspended_at(session: Session):
+    user = make_user(session, "a@example.com", "A", suspended=True)
+    revoked = make_session(session, user, "jti-1", revoked=True)
+
+    result = AdminUserRepository(session).reactivate(user.id)
+
+    assert result is True
+    session.refresh(user)
+    session.refresh(revoked)
+    assert user.suspended_at is None
+    # Reactivating never un-revokes sessions: the user logs in again.
+    assert revoked.is_revoked is True
+
+
+def test_reactivate_active_user_returns_false(session: Session):
+    user = make_user(session, "a@example.com", "A")
+
+    assert AdminUserRepository(session).reactivate(user.id) is False
+    session.refresh(user)
+    assert user.suspended_at is None
+
+
+def test_reactivate_unknown_user_returns_false(session: Session):
+    assert AdminUserRepository(session).reactivate(uuid.uuid4()) is False
+
+
+def test_reactivate_twice_only_the_first_wins(session: Session):
+    user = make_user(session, "a@example.com", "A", suspended=True)
+    repository = AdminUserRepository(session)
+
+    first = repository.reactivate(user.id)
+    second = repository.reactivate(user.id)
+
+    assert first is True
+    assert second is False

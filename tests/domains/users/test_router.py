@@ -625,6 +625,14 @@ def _register(client: TestClient, name: str, email: str) -> dict:
     return response.json()["data"]["user"]
 
 
+def _suspend(session: Session, user_id: str) -> None:
+    user = session.get(User, uuid.UUID(user_id))
+    assert user is not None
+    user.suspended_at = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+
+
 def test_public_profile_returns_only_public_fields_ca2(client: TestClient) -> None:
     """CA 2: el perfil público no expone email, rol ni otros datos privados."""
     viewer = _register(client, "Viewer", "viewer@example.com")

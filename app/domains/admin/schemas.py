@@ -16,6 +16,10 @@ class AdminUserResponse(BaseModel):
     createdAt: datetime
 
 
+class AdminUserEnvelope(BaseModel):
+    data: AdminUserResponse
+
+
 class PaginationMeta(BaseModel):
     total: int
     limit: int

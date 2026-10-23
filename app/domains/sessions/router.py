@@ -62,6 +62,9 @@ SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
             "Credenciales inválidas (email no registrado o contraseña incorrecta). "
             "El mensaje es idéntico en ambos casos (CA2, CA3)."
         ),
+        status.HTTP_403_FORBIDDEN: problem_response_spec(
+            "Credenciales correctas pero la cuenta está suspendida (SCRUM-81 CA1)."
+        ),
         status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
             "Datos de entrada inválidos"
         ),

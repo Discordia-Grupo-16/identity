@@ -1,9 +1,14 @@
+import os
 from collections.abc import Generator
 from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, text
+
+# Tests never talk to RabbitMQ: the publisher is replaced per test (see tests/domains/admin/conftest.py).
+# Must run before any `app` import: Settings is cached the first time it is read.
+os.environ["EVENT_BUS_ENABLED"] = "false"
 
 from app.core.config import get_settings
 from app.core.database import get_session

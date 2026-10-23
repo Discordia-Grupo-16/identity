@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     CLOUDINARY_CLOUD_NAME: str
     CLOUDINARY_API_KEY: str
     CLOUDINARY_API_SECRET: str
+    EVENT_BUS_ENABLED: bool = True
+    RABBITMQ_URL: str = "amqp://localhost:5672/"
 
     model_config = SettingsConfigDict(
         env_file=".env",
