@@ -20,4 +20,4 @@ COPY . .
 EXPOSE 8080
 
 # Start server via python main module
-CMD ["python", "-m", "app.main"]
+CMD ["sh", "-c", "alembic upgrade head && python -m app.main"]
