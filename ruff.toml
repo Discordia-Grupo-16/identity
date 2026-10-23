@@ -9,6 +9,7 @@ ignore = ["E501"]         # largo de línea: lo maneja el formatter
 
 # Excepciones puntuales por archivo:
 # En tests/conftest.py se permiten star-imports (F403) e imports no usados (F401)
-# para registrar los modelos en SQLModel.metadata antes de crear las tablas de prueba.
+# para registrar los modelos en SQLModel.metadata antes de crear las tablas de prueba,
+# e imports después de código (E402) porque EVENT_BUS_ENABLED se fija antes de importar `app`.
 [lint.per-file-ignores]
-"tests/conftest.py" = ["F403", "F401"]
+"tests/conftest.py" = ["F403", "F401", "E402"]

@@ -1,4 +1,8 @@
 import uuid
+from collections.abc import Coroutine
+from datetime import datetime, timezone
+from typing import Any
+from unittest.mock import ANY, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -216,6 +220,59 @@ def test_get_logged_user_profile_success(client: TestClient) -> None:
     assert "hashed_password" not in user
 
 
+def test_get_logged_user_profile_includes_uploaded_avatar(client: TestClient) -> None:
+    """Verify an avatar upload is visible in the logged-in user's profile."""
+    registration = client.post(
+        "/users",
+        json={
+            "name": "Avatar User",
+            "email": "avatar.user@example.com",
+            "password": "ValidPassword123",
+        },
+    )
+    assert registration.status_code == 201
+
+    login = client.post(
+        "/sessions",
+        json={
+            "email": "avatar.user@example.com",
+            "password": "ValidPassword123",
+        },
+    )
+    assert login.status_code == 200
+    user_id = uuid.UUID(login.json()["data"]["user"]["id"])
+    headers = {"X-User-Id": str(user_id)}
+    image_content = b"\x89PNG\r\n\x1a\n"
+    base_avatar_url = (
+        f"https://res.cloudinary.com/demo/image/upload/discordia/avatars/{user_id}"
+    )
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        mock_upload.return_value = {"secure_url": base_avatar_url}
+        upload = client.put(
+            "/users/me/avatar",
+            headers=headers,
+            files={"file": ("avatar.png", image_content, "image/png")},
+        )
+
+    assert upload.status_code == 200
+    mock_upload.assert_called_once_with(
+        image_content,
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
+
+    profile = client.get("/users/me", headers=headers)
+
+    assert profile.status_code == 200
+    data = profile.json()["data"]
+    assert data["id"] == str(user_id)
+    assert data["avatarUrl"] == upload.json()["data"]["avatarUrl"]
+    assert data["avatarUrl"].startswith(base_avatar_url + "?t=")
+
+
 def test_update_logged_user_profile_success(client: TestClient) -> None:
     """Verify that the authenticated user's name and bio can be updated."""
     user_id = _register_user(client)
@@ -243,17 +300,72 @@ def test_update_logged_user_profile_avatar_success(client: TestClient) -> None:
     """Verify that a supported avatar file is accepted."""
     user_id = _register_user(client)
 
-    response = client.put(
-        "/users/me/avatar",
-        headers={"X-User-Id": str(user_id)},
-        files={"file": ("avatar.png", b"fake png content", "image/png")},
-    )
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        mock_upload.return_value = {
+            "secure_url": "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png"
+        }
+
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
 
     assert response.status_code == 200
     user = response.json()["data"]
     assert user["id"] == str(user_id)
     assert user["email"] == "profile.user@example.com"
-    assert user["avatarUrl"] is None
+    avatar_url = user["avatarUrl"]
+    assert avatar_url.startswith(
+        "https://res.cloudinary.com/demo/image/upload/v123456/avatar.png?t="
+    )
+    assert avatar_url.rsplit("?t=", 1)[1].isdigit()
+    mock_upload.assert_called_once_with(
+        ANY,
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("filename", "content_type", "content"),
+    [
+        ("avatar.jpg", "image/jpeg", b"\xff\xd8\xff"),
+        ("avatar.webp", "image/webp", b"RIFF\x00\x00\x00\x00WEBP"),
+    ],
+)
+def test_update_logged_user_profile_avatar_accepts_supported_formats(
+    client: TestClient,
+    filename: str,
+    content_type: str,
+    content: bytes,
+) -> None:
+    """Verify that JPEG and WebP files are accepted based on their content."""
+    user_id = _register_user(client)
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        mock_upload.return_value = {
+            "secure_url": f"https://res.cloudinary.com/demo/image/upload/{filename}"
+        }
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": (filename, content, content_type)},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["avatarUrl"].startswith(
+        f"https://res.cloudinary.com/demo/image/upload/{filename}?t="
+    )
+    mock_upload.assert_called_once_with(
+        content,
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
 
 
 def test_update_logged_user_profile_avatar_rejects_unsupported_format(
@@ -273,6 +385,111 @@ def test_update_logged_user_profile_avatar_rejects_unsupported_format(
     body = response.json()
     assert body["title"] == "Formato de archivo no soportado"
     assert body["detail"] == "Use JPEG, PNG o WebP."
+    assert body["instance"] == "/users/me/avatar"
+
+
+def test_update_logged_user_profile_avatar_rejects_invalid_magic_bytes(
+    client: TestClient,
+) -> None:
+    """Verify that a misleading Content-Type cannot bypass image validation."""
+    user_id = _register_user(client)
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"no soy una imagen real", "image/png")},
+        )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Formato de archivo no soportado"
+    assert body["detail"] == "Use JPEG, PNG o WebP."
+    assert body["instance"] == "/users/me/avatar"
+    mock_upload.assert_not_called()
+
+
+def test_update_logged_user_profile_avatar_rejects_empty_file(
+    client: TestClient,
+) -> None:
+    """Verify that an empty avatar file returns an RFC 7807 response."""
+    user_id = _register_user(client)
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"", "image/png")},
+        )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Archivo vacío"
+    assert body["detail"] == "El archivo está vacío."
+    assert body["instance"] == "/users/me/avatar"
+    mock_upload.assert_not_called()
+
+
+def test_update_logged_user_profile_avatar_handles_cloudinary_error(
+    client: TestClient,
+) -> None:
+    """Verify that a Cloudinary failure returns a service unavailable response."""
+    user_id = _register_user(client)
+
+    with patch(
+        "app.domains.users.services.cloudinary.uploader.upload",
+        side_effect=RuntimeError("Cloudinary unavailable"),
+    ) as mock_upload:
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
+
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Servicio no disponible"
+    assert body["detail"] == "Error al subir la imagen a la nube."
+    assert body["instance"] == "/users/me/avatar"
+    mock_upload.assert_called_once_with(
+        b"\x89PNG\r\n\x1a\n",
+        public_id=f"discordia/avatars/{user_id}",
+        overwrite=True,
+        invalidate=True,
+        allowed_formats=["jpg", "jpeg", "png", "webp"],
+    )
+
+
+def test_update_logged_user_profile_avatar_handles_cloudinary_timeout(
+    client: TestClient,
+) -> None:
+    """Verify that a Cloudinary timeout returns a gateway timeout response."""
+    user_id = _register_user(client)
+
+    async def raise_timeout(
+        awaitable: Coroutine[Any, Any, Any], timeout: float
+    ) -> None:
+        awaitable.close()
+        raise TimeoutError
+
+    with patch(
+        "app.domains.users.services.asyncio.wait_for",
+        side_effect=raise_timeout,
+    ):
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
+
+    assert response.status_code == 504
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["title"] == "Tiempo de espera agotado"
+    assert body["detail"] == "La subida de la imagen tardó demasiado tiempo."
     assert body["instance"] == "/users/me/avatar"
 
 
@@ -397,3 +614,138 @@ def test_user_profile_endpoints_reject_invalid_user_header(
     assert body["title"] == "No autenticado"
     assert body["detail"] == "Header X-User-Id inválido"
     assert body["instance"] == "/users/me"
+
+
+def _register(client: TestClient, name: str, email: str) -> dict:
+    response = client.post(
+        "/users",
+        json={"name": name, "email": email, "password": "ValidPassword123"},
+    )
+    assert response.status_code == 201
+    return response.json()["data"]["user"]
+
+
+def _suspend(session: Session, user_id: str) -> None:
+    user = session.get(User, uuid.UUID(user_id))
+    assert user is not None
+    user.suspended_at = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+
+
+def test_public_profile_returns_only_public_fields_ca2(client: TestClient) -> None:
+    """CA 2: el perfil público no expone email, rol ni otros datos privados."""
+    viewer = _register(client, "Viewer", "viewer@example.com")
+    target = _register(client, "Target", "target@example.com")
+
+    response = client.get(f"/users/{target['id']}", headers={"X-User-Id": viewer["id"]})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "data": {
+            "id": target["id"],
+            "name": "Target",
+            "avatarUrl": None,
+            "bio": None,
+        }
+    }
+
+
+def test_public_profile_requires_session(client: TestClient) -> None:
+    target = _register(client, "Target", "target@example.com")
+
+    response = client.get(f"/users/{target['id']}")
+
+    assert response.status_code == 422  # falta X-User-Id: el gateway siempre lo manda
+
+
+def test_public_profile_unknown_user_returns_404(client: TestClient) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    response = client.get(f"/users/{uuid.uuid4()}", headers={"X-User-Id": viewer["id"]})
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "El perfil no está disponible"
+
+
+def _suspend(session: Session, user_id: str) -> None:
+    user = session.get(User, uuid.UUID(user_id))
+    assert user is not None
+    user.suspended_at = datetime.now(timezone.utc)
+    session.add(user)
+    session.commit()
+
+
+def test_public_profile_suspended_looks_like_unknown_ca3(
+    client: TestClient, session: Session
+) -> None:
+    """CA 3: una cuenta suspendida responde igual que una inexistente."""
+    viewer = _register(client, "Viewer", "viewer@example.com")
+    target = _register(client, "Target", "target@example.com")
+    _suspend(session, target["id"])
+
+    suspended = client.get(
+        f"/users/{target['id']}", headers={"X-User-Id": viewer["id"]}
+    )
+    unknown = client.get(f"/users/{uuid.uuid4()}", headers={"X-User-Id": viewer["id"]})
+
+    assert suspended.status_code == unknown.status_code == 404
+    assert suspended.json()["detail"] == unknown.json()["detail"]
+    assert suspended.json()["title"] == unknown.json()["title"]
+
+
+def test_public_profiles_batch_skips_unknown_and_suspended(
+    client: TestClient, session: Session
+) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+    ana = _register(client, "Ana", "ana@example.com")
+    beto = _register(client, "Beto", "beto@example.com")
+    _suspend(session, beto["id"])
+
+    ids = ",".join([ana["id"], beto["id"], str(uuid.uuid4()), ana["id"]])
+    response = client.get(
+        "/users", params={"ids": ids}, headers={"X-User-Id": viewer["id"]}
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [u["id"] for u in data] == [ana["id"]]
+    assert set(data[0]) == {"id", "name", "avatarUrl", "bio"}
+
+
+@pytest.mark.parametrize("ids", ["", "not-a-uuid", f"{uuid.uuid4()},oops"])
+def test_public_profiles_batch_rejects_bad_ids(client: TestClient, ids: str) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    response = client.get(
+        "/users", params={"ids": ids}, headers={"X-User-Id": viewer["id"]}
+    )
+
+    assert response.status_code == 422
+
+
+def test_public_profiles_batch_caps_at_100_ids(client: TestClient) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    ok = client.get(
+        "/users",
+        params={"ids": ",".join(str(uuid.uuid4()) for _ in range(100))},
+        headers={"X-User-Id": viewer["id"]},
+    )
+    too_many = client.get(
+        "/users",
+        params={"ids": ",".join(str(uuid.uuid4()) for _ in range(101))},
+        headers={"X-User-Id": viewer["id"]},
+    )
+
+    assert ok.status_code == 200
+    assert too_many.status_code == 422
+
+
+def test_users_me_is_not_shadowed_by_public_profile_route(client: TestClient) -> None:
+    viewer = _register(client, "Viewer", "viewer@example.com")
+
+    response = client.get("/users/me", headers={"X-User-Id": viewer["id"]})
+
+    assert response.status_code == 200
+    assert response.json()["data"]["email"] == "viewer@example.com"

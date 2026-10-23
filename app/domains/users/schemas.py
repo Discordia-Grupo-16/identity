@@ -45,6 +45,23 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class PublicUserResponse(BaseModel):
+    """Subconjunto público de User: nada de email, rol ni datos privados."""
+
+    id: uuid.UUID
+    name: str
+    avatarUrl: str | None = None
+    bio: str | None = None
+
+
+class PublicUserResponseWrapper(BaseModel):
+    data: PublicUserResponse
+
+
+class PublicUsersResponseWrapper(BaseModel):
+    data: list[PublicUserResponse]
+
+
 class AuthResult(BaseModel):
     user: UserResponse
     accessToken: str

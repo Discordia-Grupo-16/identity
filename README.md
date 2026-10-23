@@ -14,6 +14,15 @@ Crear el archivo de variables de entorno a partir del ejemplo:
 cp .env.example .env
 ```
 
+### Integración con Cloudinary
+Para el manejo de imágenes de perfil (avatares), el servicio requiere las credenciales de Cloudinary. Estas no deben versionarse. En la nube, los secretos se inyectan a través del proveedor (según ADR-0007).
+
+| Variable | Descripción | Obligatorio |
+|---|---|---|
+| `CLOUDINARY_CLOUD_NAME` | Nombre del entorno (cloud) asignado en Cloudinary | Sí |
+| `CLOUDINARY_API_KEY` | Clave pública de la API de Cloudinary | Sí |
+| `CLOUDINARY_API_SECRET` | Secreto de la API de Cloudinary | Sí |
+
 ## Ejecución
 
 Levantar la base de datos y la aplicación:
@@ -44,6 +53,74 @@ Crear una nueva migración:
 ```bash
 docker compose run --rm identity-service alembic revision --autogenerate -m "descripcion"
 ```
+
+## Dar el rol de staff
+
+El rol `staff` no se otorga por la API: se da con un comando de administración que corre contra la base.
+
+La base tiene que estar migrada antes de correr cualquiera de los dos comandos:
+
+```bash
+docker compose run --rm identity-service alembic upgrade head
+```
+
+Promover a un usuario existente:
+
+```bash
+docker compose run --rm identity-service python -m app.commands.staff grant --email ana@ejemplo.com
+```
+
+Crear un usuario staff (la contraseña sale de `STAFF_PASSWORD`, nunca de un argumento, para que no quede en el historial de la shell):
+
+Primero definí la variable en tu shell sin escribir la contraseña en la línea de comandos, por ejemplo en bash con `read -s STAFF_PASSWORD && export STAFF_PASSWORD`. Después `-e STAFF_PASSWORD` (sin valor) le pasa al contenedor el valor que tiene tu shell:
+
+```bash
+read -s STAFF_PASSWORD && export STAFF_PASSWORD
+```
+
+En PowerShell 7 el equivalente es:
+
+```powershell
+$env:STAFF_PASSWORD = Read-Host -MaskInput "STAFF_PASSWORD"
+```
+
+Y con la variable ya definida, en cualquiera de las dos shells:
+
+```bash
+docker compose run --rm -e STAFF_PASSWORD identity-service \
+  python -m app.commands.staff create --email staff@discordia.dev --name "Staff"
+```
+
+Los dos comandos son idempotentes. Si el email no existe (`grant`) o la contraseña no cumple la política (`create`), salen con código 1; lo mismo si falla la conexión con la base ("Error de base de datos: ..."). Si el usuario del `create` ya existe, se lo promueve sin cambiarle la contraseña ni el nombre, y en ese caso `STAFF_PASSWORD` no hace falta. El rol se aplica en el próximo login: los tokens ya emitidos conservan el rol anterior.
+
+### En la nube
+
+En la nube se corre el mismo comando como tarea única (one-off) sobre la imagen de `identity`, con las variables de conexión a la base y `STAFF_PASSWORD` tomadas del gestor de secretos del proveedor (ADR-0007, en `discordia-docs`): la contraseña no se escribe en la línea de comandos ni queda en el repo. Los pasos concretos se agregan con INF-21.
+
+## Eventos que publica
+
+`identity` publica eventos de dominio al bus (RabbitMQ) con el cliente compartido `discordia-pubsub`. El envelope, los nombres y quién consume cada uno están en [`arquitectura/eventos.md`](https://github.com/Discordia-Grupo-16/docs/blob/develop/arquitectura/eventos.md).
+
+| Evento | Cuándo | `data` |
+| --- | --- | --- |
+| `identity.user.suspended` | El staff suspende una cuenta (`POST /admin/users/{user_id}/suspension`) | `{ userId, suspendedBy }` |
+| `identity.user.reactivated` | El staff reactiva una cuenta suspendida (`DELETE /admin/users/{user_id}/suspension`) | `{ userId, reactivatedBy }` |
+
+El orden es: se marca la cuenta y se revocan sus sesiones en la misma transacción, después se agregan los `jti` al denylist de Redis y recién al final se publica. El `correlationId` del evento sale del header `X-Correlation-Id` del gateway, si es un UUID válido.
+
+La publicación es *best effort*: si falla, se loguea el error y el endpoint responde 200 igual, porque la cuenta ya quedó suspendida y sus tokens revocados.
+
+## Correr `identity` solo
+
+Con `EVENT_BUS_ENABLED=true` (el valor por defecto), `identity` **no arranca si no encuentra el broker**. El host `rabbitmq` del `docker-compose.yml` solo existe dentro del stack de `docs/infra` (`discordia-docs`), que levanta todos los servicios juntos.
+
+Si corrés `identity` solo y no tenés ese stack levantado, desactivá el bus en tu `.env`:
+
+```env
+EVENT_BUS_ENABLED=false
+```
+
+Con el bus desactivado los eventos solo se loguean y no se publican: suspender una cuenta anda igual (marca, revoca sesiones y responde), pero nadie se entera, así que `chat` no corta los sockets abiertos de esa cuenta.
 
 ## Tests
 
