@@ -11,6 +11,7 @@ from app.domains.admin.router import router as admin_router
 from app.domains.monitoring.router import router as monitoring_router
 from app.domains.sessions.router import router as sessions_router
 from app.domains.users.router import router as users_router
+from app.integrations.cloudinary import init_cloudinary
 from app.integrations.events import BusEventPublisher, DisabledEventPublisher
 
 
@@ -19,6 +20,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan: logging setup and startup/shutdown lifecycle."""
     setup_logging()
     logger.info("Starting Discordia Identity Service")
+    init_cloudinary()
     settings = get_settings()
     bus_client = None
     if settings.EVENT_BUS_ENABLED:
