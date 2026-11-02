@@ -13,6 +13,7 @@ os.environ["EVENT_BUS_ENABLED"] = "false"
 from app.core.config import get_settings
 from app.core.database import get_session
 from app.domains.monitoring.models import *
+from app.domains.password_resets.models import *
 from app.domains.sessions.models import *
 from app.domains.users.models import *
 from app.main import app

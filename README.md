@@ -23,6 +23,17 @@ Para el manejo de imágenes de perfil (avatares), el servicio requiere las crede
 | `CLOUDINARY_API_KEY` | Clave pública de la API de Cloudinary | Sí |
 | `CLOUDINARY_API_SECRET` | Secreto de la API de Cloudinary | Sí |
 
+### Email (recupero de contraseña)
+
+`POST /password-resets` manda el link de recupero por email, en segundo plano.
+
+| Variable | Descripción | Obligatorio |
+|---|---|---|
+| `EMAIL_PROVIDER` | `console` (por defecto) escribe el link en la salida estándar. Solo arranca con `ENVIRONMENT=development` o `test`: en cualquier otro entorno el servicio no inicia con `console` | No |
+| `EMAIL_API_KEY` | Clave del proveedor de email. En producción va en SSM (ADR-0007) | Con un proveedor real |
+| `EMAIL_FROM` | Remitente de los emails | Con un proveedor real |
+| `PASSWORD_RESET_URL` | URL de la pantalla de la web; el link es `<PASSWORD_RESET_URL>#token=...` (el fragmento no llega a ningún access log) | No (por defecto `http://localhost:5173/reset-password`) |
+
 ## Ejecución
 
 Levantar la base de datos y la aplicación:

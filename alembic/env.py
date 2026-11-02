@@ -7,6 +7,7 @@ from alembic import context
 from app.core.config import get_settings
 
 # 1. Import all models so they are registered in SQLModel.metadata.
+from app.domains.password_resets.models import PasswordResetToken  # noqa: F401
 from app.domains.sessions.models import UserSession  # noqa: F401
 from app.domains.users.models import User  # noqa: F401
 
