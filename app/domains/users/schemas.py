@@ -1,8 +1,9 @@
-import re
 import uuid
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.core.security import validate_password_strength
 
 
 class RegisterUserRequest(BaseModel):
@@ -20,17 +21,8 @@ class RegisterUserRequest(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def validate_password_strength(cls, v: str) -> str:
-        if (
-            len(v) < 8
-            or not re.search(r"[A-Z]", v)
-            or not re.search(r"[a-z]", v)
-            or not re.search(r"\d", v)
-        ):
-            raise ValueError(
-                "La contraseña debe tener al menos 8 caracteres, e incluir al menos una letra mayúscula, una minúscula y un número."
-            )
-        return v
+    def check_password_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
 
 
 class UserResponse(BaseModel):
