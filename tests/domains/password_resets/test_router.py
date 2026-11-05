@@ -8,26 +8,8 @@ from app.core.security import get_password_hash, hash_token
 from app.domains.password_resets.models import PasswordResetToken
 from app.domains.password_resets.services import ACCEPTED_MESSAGE
 from app.domains.users.models import User
-from app.integrations.email import get_email_sender
-from app.main import app
 
-
-class FakeEmailSender:
-    def __init__(self) -> None:
-        self.sent: list[tuple[str, str]] = []
-        self.fail = False
-
-    def send_password_reset(self, to: str, link: str) -> None:
-        if self.fail:
-            raise RuntimeError("provider down")
-        self.sent.append((to, link))
-
-
-@pytest.fixture
-def sender(client: TestClient) -> FakeEmailSender:
-    fake = FakeEmailSender()
-    app.dependency_overrides[get_email_sender] = lambda: fake
-    return fake
+from .conftest import FakeEmailSender
 
 
 def create_user(session: Session, email: str = "ana@example.com", **extra) -> User:
