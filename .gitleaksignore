@@ -1,2 +1,4 @@
 # Valor de test en el workflow de CI, no es un secret real.
 ece157a32850f26728fd75654db34c3d44c7781a:.github/workflows/ci.yml:generic-api-key:28
+# Contraseña de prueba de un test, no es un secret real.
+0691693d5dae1659f06e37d7015a6f375b301440:tests/domains/password_resets/test_confirm.py:generic-api-key:18
