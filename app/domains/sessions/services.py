@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import status
 
 from app.core.config import get_settings
+from app.core.crypto import decrypt_secret
 from app.core.error import ProblemException
 from app.core.security import (
     create_access_token,
@@ -12,18 +13,27 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
+from app.domains.mfa.repositories import MfaRepository
+from app.domains.mfa.services import consume_recovery_code, totp_step
 from app.domains.sessions.models import UserSession
 from app.domains.sessions.repositories import SessionRepository
 from app.domains.sessions.schemas import (
     AuthResult,
     LoginRequest,
+    MfaChallenge,
+    MfaLoginRequest,
+    MfaLoginResult,
     RefreshSessionRequest,
     UserResponse,
 )
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 from app.domains.users.services import is_suspended
-from app.integrations.redis import AttemptLimiter, TokenRevocationStore
+from app.integrations.redis import (
+    AttemptLimiter,
+    MfaChallengeStore,
+    TokenRevocationStore,
+)
 
 LOGIN_FAILURES_ACTION = "login"
 LOGIN_MAX_FAILURES = 10
@@ -52,6 +62,23 @@ def _session_expired_error() -> ProblemException:
     )
 
 
+def _wrong_mfa_code_error() -> ProblemException:
+    return ProblemException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        title="Código no válido",
+        detail="El código no es válido.",
+    )
+
+
+def _mfa_challenge_expired_error() -> ProblemException:
+    # Different `detail` from the wrong code, so the client knows to go back to the login.
+    return ProblemException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        title="Verificación vencida",
+        detail="La verificación venció. Volvé a iniciar sesión.",
+    )
+
+
 class SessionService:
     def __init__(
         self,
@@ -59,11 +86,15 @@ class SessionService:
         user_repository: UserRepository,
         token_revocation_store: TokenRevocationStore | None = None,
         attempt_limiter: AttemptLimiter | None = None,
+        mfa_repository: MfaRepository | None = None,
+        mfa_store: MfaChallengeStore | None = None,
     ):
         self.session_repository = session_repository
         self.user_repository = user_repository
         self.token_revocation_store = token_revocation_store
         self.attempt_limiter = attempt_limiter
+        self.mfa_repository = mfa_repository
+        self.mfa_store = mfa_store
 
     def create_session_for_user(self, user: User) -> AuthResult:
         auth_result, _ = self._create_session(user)
@@ -135,7 +166,7 @@ class SessionService:
             )
         return True
 
-    def login(self, request: LoginRequest) -> AuthResult:
+    def login(self, request: LoginRequest) -> AuthResult | MfaChallenge:
         normalized_email = str(request.email).lower().strip()
 
         # Counts the typed email, registered or not, so the 429 reveals nothing.
@@ -173,12 +204,75 @@ class SessionService:
         if is_suspended(user):
             raise _suspended_account_error()
 
+        # SCRUM-23 CA2: with 2FA on, the password alone does not open a session.
+        if (
+            self.mfa_repository is not None
+            and self.mfa_store is not None
+            and self.mfa_repository.is_enabled(user.id)
+        ):
+            return MfaChallenge(mfaToken=self.mfa_store.create(user.id))
+
+        return self._open_session(user)
+
+    def _open_session(self, user: User) -> AuthResult:
         auth_result, user_session = self._create_session(user)
         # R17: the suspension may have committed after the check above and before
         # our session existed, so `suspend()` did not see it. Re-check now.
         if self._revoke_if_account_suspended(user_session):
             raise _suspended_account_error()
         return auth_result
+
+    def verify_mfa(self, request: MfaLoginRequest) -> MfaLoginResult:
+        """Second step of the login (SCRUM-23 CA2, CA3, CA4)."""
+        if self.mfa_repository is None or self.mfa_store is None:
+            raise RuntimeError("SessionService sin soporte de 2FA")
+        token = request.mfaToken
+        user_id = self.mfa_store.get_user_id(token)
+        if user_id is None:
+            raise _mfa_challenge_expired_error()
+        user = self.user_repository.get_by_id(user_id)
+        mfa = self.mfa_repository.get(user_id)
+        if user is None or mfa is None or mfa.enabled_at is None:
+            # 2FA was switched off (or the account deleted) in between.
+            self.mfa_store.consume(token)
+            raise _mfa_challenge_expired_error()
+
+        now = datetime.now(timezone.utc)
+        accepted_step: int | None = None
+        if request.code is not None:
+            step = totp_step(decrypt_secret(mfa.secret_encrypted), request.code)
+            last = self.mfa_store.last_step(user_id)
+            # Anti-replay: not the last accepted step, nor an older one.
+            if step is not None and (last is None or step > last):
+                accepted_step = step
+            valid = accepted_step is not None
+        else:
+            assert request.recoveryCode is not None
+            valid = consume_recovery_code(
+                self.mfa_repository, user_id, request.recoveryCode, now
+            )
+
+        if not valid:
+            self.mfa_store.register_failure(token)
+            raise _wrong_mfa_code_error()
+
+        if is_suspended(user):
+            self.mfa_store.consume(token)
+            raise _suspended_account_error()
+        # Claims the token: if a parallel request already used it, this one loses.
+        if not self.mfa_store.consume(token):
+            raise _mfa_challenge_expired_error()
+        if accepted_step is not None:
+            self.mfa_store.mark_step(user_id, accepted_step)
+
+        auth_result = self._open_session(user)
+        result = MfaLoginResult(**auth_result.model_dump())
+        if request.recoveryCode is not None:
+            # Set only here: the response leaves the field out otherwise.
+            result.recoveryCodesRemaining = (
+                self.mfa_repository.count_unused_recovery_codes(user_id)
+            )
+        return result
 
     def refresh_session(self, request: RefreshSessionRequest) -> AuthResult:
         refresh_token_str = request.refreshToken.strip()

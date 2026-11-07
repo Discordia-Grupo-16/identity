@@ -73,7 +73,7 @@ def test_unknown_emails_are_counted_too_so_the_limit_reveals_nothing(
         response = request_reset(client, "nobody@example.com")
         assert response.status_code == 202
 
-    assert fake_redis.values[key_of("nobody@example.com", "password-reset")] == 5
+    assert int(fake_redis.values[key_of("nobody@example.com", "password-reset")]) == 5
     assert sender.sent == []
 
 

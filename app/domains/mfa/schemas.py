@@ -20,3 +20,7 @@ class MfaRecoveryCodes(BaseModel):
 
 class MfaRecoveryCodesEnvelope(BaseModel):
     data: MfaRecoveryCodes
+
+
+class MfaDisableRequest(BaseModel):
+    password: str

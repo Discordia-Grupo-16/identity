@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
 
-from sqlmodel import Session, col, delete
+from sqlalchemy import update
+from sqlmodel import Session, col, delete, func, select
 
 from app.domains.mfa.models import MfaRecoveryCode, UserMfa
 
@@ -34,4 +35,62 @@ class MfaRepository:
         )
         for code_hash in code_hashes:
             self.session.add(MfaRecoveryCode(user_id=mfa.user_id, code_hash=code_hash))
+        self.session.commit()
+
+    def is_enabled(self, user_id: uuid.UUID) -> bool:
+        mfa = self.session.get(UserMfa, user_id)
+        return mfa is not None and mfa.enabled_at is not None
+
+    def unused_recovery_codes(self, user_id: uuid.UUID) -> list[MfaRecoveryCode]:
+        return list(
+            self.session.exec(
+                select(MfaRecoveryCode).where(
+                    col(MfaRecoveryCode.user_id) == user_id,
+                    col(MfaRecoveryCode.used_at).is_(None),
+                )
+            ).all()
+        )
+
+    def count_unused_recovery_codes(self, user_id: uuid.UUID) -> int:
+        return int(
+            self.session.exec(
+                select(func.count())
+                .select_from(MfaRecoveryCode)
+                .where(
+                    col(MfaRecoveryCode.user_id) == user_id,
+                    col(MfaRecoveryCode.used_at).is_(None),
+                )
+            ).one()
+        )
+
+    def mark_recovery_code_used(self, code_id: uuid.UUID, now: datetime) -> bool:
+        """Spend a code. False if another request got there first (one use only)."""
+        result = self.session.execute(
+            update(MfaRecoveryCode)
+            .where(
+                col(MfaRecoveryCode.id) == code_id,
+                col(MfaRecoveryCode.used_at).is_(None),
+            )
+            .values(used_at=now)
+        )
+        self.session.commit()
+        return result.rowcount == 1
+
+    def replace_recovery_codes(
+        self, user_id: uuid.UUID, code_hashes: list[str]
+    ) -> None:
+        """Swap the whole list, used or not, in ONE commit."""
+        self.session.exec(
+            delete(MfaRecoveryCode).where(col(MfaRecoveryCode.user_id) == user_id)
+        )
+        for code_hash in code_hashes:
+            self.session.add(MfaRecoveryCode(user_id=user_id, code_hash=code_hash))
+        self.session.commit()
+
+    def disable(self, user_id: uuid.UUID) -> None:
+        """Delete the seed and every recovery code, in ONE commit."""
+        self.session.exec(
+            delete(MfaRecoveryCode).where(col(MfaRecoveryCode.user_id) == user_id)
+        )
+        self.session.exec(delete(UserMfa).where(col(UserMfa.user_id) == user_id))
         self.session.commit()
