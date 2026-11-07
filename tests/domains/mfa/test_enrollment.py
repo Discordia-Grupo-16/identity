@@ -179,12 +179,12 @@ def test_enable_accepts_the_code_of_the_previous_step(
     assert response.status_code == 200
 
 
-def test_enable_without_setup_is_a_conflict(client: TestClient, session: Session):
+def test_enable_without_setup_is_400(client: TestClient, session: Session):
     user = create_user(session)
 
     response = client.post(ENABLE, headers=headers(user), json={"code": "123456"})
 
-    assert response.status_code == 409
+    assert response.status_code == 400
 
 
 def test_enable_twice_is_a_conflict(client: TestClient, session: Session):

@@ -90,8 +90,11 @@ class MfaService:
     def _pending(self, user_id: uuid.UUID) -> UserMfa:
         mfa = self.repository.get(user_id)
         if mfa is None:
-            raise _conflict(
-                "Primero iniciá la configuración de la autenticación de dos factores."
+            # The contract answers 400 here; 409 is only for "already active".
+            raise ProblemException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                title="Activación no iniciada",
+                detail="Primero iniciá la configuración de la autenticación de dos factores.",
             )
         if mfa.enabled_at is not None:
             raise _conflict("La autenticación de dos factores ya está activada.")

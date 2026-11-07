@@ -57,10 +57,10 @@ def setup_mfa(service: MfaServiceDep, current_user: CurrentUserDep) -> MfaSetupE
         "se muestran."
     ),
     responses={
-        status.HTTP_400_BAD_REQUEST: problem_response_spec("El código no es válido"),
-        status.HTTP_409_CONFLICT: problem_response_spec(
-            "No hay una configuración pendiente, o el 2FA ya está activado"
+        status.HTTP_400_BAD_REQUEST: problem_response_spec(
+            "El código no es válido, o no hay una activación pendiente"
         ),
+        status.HTTP_409_CONFLICT: problem_response_spec("El 2FA ya está activado"),
         status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
             "El código no tiene 6 dígitos"
         ),
