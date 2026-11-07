@@ -39,6 +39,20 @@ Límites por cuenta, en Redis (`ratelimit:<acción>:<sha256 del email>`; si Redi
 - **Recupero:** 3 pedidos por hora por email. Del cuarto en adelante la respuesta es el mismo `202`, pero no se genera token ni se manda nada, así que el límite no revela qué cuentas existen.
 - **Login:** 10 intentos fallidos cada 15 minutos por email, exista la cuenta o no. El siguiente da `429`; un login correcto limpia el contador.
 
+### Autenticación de dos factores (SCRUM-23)
+
+`POST /users/me/mfa/setup` genera el secreto TOTP y devuelve el `otpauthUri` para que el cliente dibuje el QR; `POST /users/me/mfa/enable` confirma con el primer código, activa el 2FA y devuelve 10 códigos de recuperación (se muestran una sola vez y se guardan hasheados con Argon2). El secreto se guarda cifrado con Fernet.
+
+| Variable | Descripción | Obligatorio |
+|---|---|---|
+| `MFA_ENCRYPTION_KEY` | Clave Fernet que cifra los secretos TOTP. En producción va en SSM (ADR-0007) y no se cambia mientras haya cuentas con 2FA: los secretos guardados dejarían de poder leerse. Sin ella, los endpoints de `/users/me/mfa` fallan | Para usar 2FA |
+
+Para generar una:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
 ## Ejecución
 
 Levantar la base de datos y la aplicación:

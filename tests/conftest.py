@@ -9,9 +9,12 @@ from sqlmodel import Session, SQLModel, create_engine, text
 # Tests never talk to RabbitMQ: the publisher is replaced per test (see tests/domains/admin/conftest.py).
 # Must run before any `app` import: Settings is cached the first time it is read.
 os.environ["EVENT_BUS_ENABLED"] = "false"
+# A throwaway Fernet key, so the TOTP secrets can be encrypted in tests.
+os.environ["MFA_ENCRYPTION_KEY"] = "dGVzdC1rZXktZm9yLXRlc3RzLW9ubHktMDEyMzQ1Njc="
 
 from app.core.config import get_settings
 from app.core.database import get_session
+from app.domains.mfa.models import *
 from app.domains.monitoring.models import *
 from app.domains.password_resets.models import *
 from app.domains.sessions.models import *
