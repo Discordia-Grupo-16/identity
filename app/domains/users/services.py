@@ -21,6 +21,7 @@ from app.domains.users.schemas import (
     UserResponse,
     UserUpdateRequest,
 )
+from app.integrations.events import USER_PROFILE_UPDATED, EventPublisher
 
 
 def user_to_user_response(user: User) -> UserResponse:
@@ -69,8 +70,18 @@ def is_suspended(user: User) -> bool:
 
 
 class UserService:
-    def __init__(self, repository: UserRepository):
+    def __init__(self, repository: UserRepository, publisher: EventPublisher):
         self.repository = repository
+        self.publisher = publisher
+
+    def _publish_profile_updated(
+        self, user_id: uuid.UUID, correlation_id: str | None
+    ) -> None:
+        # Only the id travels on the bus (D17): consumers read the profile over HTTP, so no
+        # personal data goes through the broker. Called after the commit, best effort (E10).
+        self.publisher.publish(
+            USER_PROFILE_UPDATED, {"userId": str(user_id)}, correlation_id
+        )
 
     def register_user(self, request: RegisterUserRequest) -> AuthResult:
         normalized_email = str(request.email).lower().strip()
@@ -142,16 +153,24 @@ class UserService:
         return [user_to_public_response(u) for u in users if not is_suspended(u)]
 
     def update_user(
-        self, user_id: uuid.UUID, update_data: UserUpdateRequest
+        self,
+        user_id: uuid.UUID,
+        update_data: UserUpdateRequest,
+        correlation_id: str | None = None,
     ) -> UserResponse:
         user = self.get_user_by_id(user_id)
         user.name = update_data.name
         user.bio = update_data.bio
 
-        return user_to_user_response(self.repository.update(user))
+        updated_user = self.repository.update(user)
+        self._publish_profile_updated(user_id, correlation_id)
+        return user_to_user_response(updated_user)
 
     async def update_profile_avatar(
-        self, user_id: uuid.UUID, file: UploadFile
+        self,
+        user_id: uuid.UUID,
+        file: UploadFile,
+        correlation_id: str | None = None,
     ) -> UserResponse:
         user = self.get_user_by_id(user_id)
 
@@ -209,5 +228,6 @@ class UserService:
 
         user.avatar_url = image_url
         updated_user = self.repository.update(user)
+        self._publish_profile_updated(user_id, correlation_id)
 
         return user_to_user_response(updated_user)
