@@ -23,6 +23,22 @@ Para el manejo de imágenes de perfil (avatares), el servicio requiere las crede
 | `CLOUDINARY_API_KEY` | Clave pública de la API de Cloudinary | Sí |
 | `CLOUDINARY_API_SECRET` | Secreto de la API de Cloudinary | Sí |
 
+### Email (recupero de contraseña)
+
+`POST /password-resets` manda el link de recupero por email, en segundo plano. Por qué Brevo y qué hay que configurar en su cuenta: [ADR-0001](docs/adr/0001-proveedor-de-email.md).
+
+| Variable | Descripción | Obligatorio |
+|---|---|---|
+| `EMAIL_PROVIDER` | `console` (por defecto) escribe el link en la salida estándar. Solo arranca con `ENVIRONMENT=development` o `test`: en cualquier otro entorno el servicio no inicia con `console`. `brevo` manda por la API transaccional de Brevo | No |
+| `EMAIL_API_KEY` | Clave de la API del proveedor. En producción va en SSM (ADR-0007) | Con un proveedor real |
+| `EMAIL_FROM` | Remitente de los emails; con `brevo` tiene que ser un remitente verificado en la cuenta | Con un proveedor real |
+| `PASSWORD_RESET_URL` | URL de la pantalla de la web; el link es `<PASSWORD_RESET_URL>#token=...` (el fragmento no llega a ningún access log) | No (por defecto `http://localhost:5173/reset-password`) |
+
+Límites por cuenta, en Redis (`ratelimit:<acción>:<sha256 del email>`; si Redis no responde, no limitan):
+
+- **Recupero:** 3 pedidos por hora por email. Del cuarto en adelante la respuesta es el mismo `202`, pero no se genera token ni se manda nada, así que el límite no revela qué cuentas existen.
+- **Login:** 10 intentos fallidos cada 15 minutos por email, exista la cuenta o no. El siguiente da `429`; un login correcto limpia el contador.
+
 ## Ejecución
 
 Levantar la base de datos y la aplicación:

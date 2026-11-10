@@ -23,7 +23,11 @@ from app.domains.sessions.schemas import (
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 from app.domains.users.services import is_suspended
-from app.integrations.redis import TokenRevocationStore
+from app.integrations.redis import AttemptLimiter, TokenRevocationStore
+
+LOGIN_FAILURES_ACTION = "login"
+LOGIN_MAX_FAILURES = 10
+LOGIN_FAILURES_WINDOW_SECONDS = 15 * 60
 
 
 def _is_expired(expires_at: datetime) -> bool:
@@ -54,10 +58,12 @@ class SessionService:
         session_repository: SessionRepository,
         user_repository: UserRepository,
         token_revocation_store: TokenRevocationStore | None = None,
+        attempt_limiter: AttemptLimiter | None = None,
     ):
         self.session_repository = session_repository
         self.user_repository = user_repository
         self.token_revocation_store = token_revocation_store
+        self.attempt_limiter = attempt_limiter
 
     def create_session_for_user(self, user: User) -> AuthResult:
         auth_result, _ = self._create_session(user)
@@ -131,15 +137,36 @@ class SessionService:
 
     def login(self, request: LoginRequest) -> AuthResult:
         normalized_email = str(request.email).lower().strip()
+
+        # Counts the typed email, registered or not, so the 429 reveals nothing.
+        if (
+            self.attempt_limiter is not None
+            and self.attempt_limiter.count(LOGIN_FAILURES_ACTION, normalized_email)
+            >= LOGIN_MAX_FAILURES
+        ):
+            raise ProblemException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                title="Demasiados intentos",
+                detail="Demasiados intentos. Probá de nuevo en unos minutos.",
+            )
+
         user = self.user_repository.get_by_email(normalized_email)
 
         # CA 2 & CA 3: Same generic error for both non-existent user and wrong password
         if user is None or not verify_password(request.password, user.hashed_password):
+            if self.attempt_limiter is not None:
+                self.attempt_limiter.hit(
+                    LOGIN_FAILURES_ACTION,
+                    normalized_email,
+                    LOGIN_FAILURES_WINDOW_SECONDS,
+                )
             raise ProblemException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 title="Credenciales inválidas",
                 detail="El correo electrónico o la contraseña son incorrectos",
             )
+        if self.attempt_limiter is not None:
+            self.attempt_limiter.reset(LOGIN_FAILURES_ACTION, normalized_email)
 
         # Checked after the password so an account's status is not revealed to
         # someone who does not know its credentials.

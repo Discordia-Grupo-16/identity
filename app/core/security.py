@@ -1,4 +1,5 @@
 import hashlib
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -20,6 +21,20 @@ def get_password_hash(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a plaintext password against an Argon2 hash."""
     return password_hash.verify(plain_password, hashed_password)
+
+
+def validate_password_strength(password: str) -> str:
+    """Return the password if it meets the account rules, else raise ValueError."""
+    if (
+        len(password) < 8
+        or not re.search(r"[A-Z]", password)
+        or not re.search(r"[a-z]", password)
+        or not re.search(r"\d", password)
+    ):
+        raise ValueError(
+            "La contraseña debe tener al menos 8 caracteres, e incluir al menos una letra mayúscula, una minúscula y un número."
+        )
+    return password
 
 
 def hash_token(token: str) -> str:

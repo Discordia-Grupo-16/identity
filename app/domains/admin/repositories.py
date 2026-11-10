@@ -5,7 +5,7 @@ from sqlalchemy import func, or_
 from sqlmodel import Session, col, select, update
 
 from app.domains.admin.schemas import UserStatus
-from app.domains.sessions.models import UserSession
+from app.domains.sessions.repositories import SessionRepository
 from app.domains.users.models import User
 
 
@@ -71,19 +71,7 @@ class AdminUserRepository:
             self.session.rollback()
             return None
 
-        sessions = self.session.exec(
-            select(UserSession).where(
-                col(UserSession.user_id) == user_id,
-                col(UserSession.is_revoked).is_(False),
-            )
-        ).all()
-        # Collect before the commit: it expires every loaded attribute.
-        jtis = [s.access_token_jti for s in sessions]
-        for user_session in sessions:
-            user_session.is_revoked = True
-            user_session.revoked_at = now
-            self.session.add(user_session)
-
+        jtis = SessionRepository(self.session).revoke_all_for_user(user_id, now)
         self.session.commit()
         return jtis
 

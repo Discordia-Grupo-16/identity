@@ -1,9 +1,12 @@
+import hashlib
 from unittest.mock import MagicMock, patch
 
 import redis
 
 from app.integrations.redis import (
+    AttemptLimiter,
     TokenRevocationStore,
+    get_attempt_limiter,
     get_redis_client,
     get_redis_pool,
     get_token_revocation_store,
@@ -69,3 +72,82 @@ def test_get_redis_pool_and_client():
         # Repeated calls return same singletons
         assert get_redis_pool() is pool
         assert get_redis_client() is client
+
+
+# --- AttemptLimiter ---
+
+
+class _Counters:
+    """Just enough of Redis for AttemptLimiter."""
+
+    def __init__(self):
+        self.values = {}
+        self.expires = []
+
+    def incr(self, key):
+        self.values[key] = self.values.get(key, 0) + 1
+        return self.values[key]
+
+    def expire(self, key, seconds):
+        self.expires.append((key, seconds))
+
+    def get(self, key):
+        value = self.values.get(key)
+        return None if value is None else str(value)
+
+    def delete(self, key):
+        self.values.pop(key, None)
+
+
+def test_attempt_limiter_keys_hash_the_normalized_email():
+    client = _Counters()
+    limiter = AttemptLimiter(client=client)
+
+    limiter.hit("login", " Ana@Example.com ", 900)
+    limiter.hit("login", "ana@example.com", 900)
+
+    digest = hashlib.sha256(b"ana@example.com").hexdigest()
+    assert client.values == {f"ratelimit:login:{digest}": 2}
+    assert "ana@example.com" not in next(iter(client.values))
+
+
+def test_attempt_limiter_sets_the_ttl_on_the_first_hit_only():
+    client = _Counters()
+    limiter = AttemptLimiter(client=client)
+
+    assert [limiter.hit("login", "a@b.com", 900) for _ in range(3)] == [1, 2, 3]
+
+    assert len(client.expires) == 1
+    assert client.expires[0][1] == 900
+
+
+def test_attempt_limiter_count_and_reset():
+    limiter = AttemptLimiter(client=_Counters())
+
+    assert limiter.count("login", "a@b.com") == 0
+    limiter.hit("login", "a@b.com", 900)
+    limiter.hit("login", "a@b.com", 900)
+    assert limiter.count("login", "a@b.com") == 2
+    assert limiter.count("password-reset", "a@b.com") == 0
+
+    limiter.reset("login", "a@b.com")
+    assert limiter.count("login", "a@b.com") == 0
+
+
+def test_attempt_limiter_fails_open_when_redis_is_down(caplog):
+    mock_client = MagicMock()
+    mock_client.incr.side_effect = redis.ConnectionError("refused")
+    mock_client.get.side_effect = redis.ConnectionError("refused")
+    mock_client.delete.side_effect = redis.ConnectionError("refused")
+    limiter = AttemptLimiter(client=mock_client)
+
+    assert limiter.hit("login", "a@b.com", 900) == 0
+    assert limiter.count("login", "a@b.com") == 0
+    limiter.reset("login", "a@b.com")
+
+    assert "Failed to count attempt for login in Redis" in caplog.text
+
+
+def test_get_attempt_limiter_returns_a_limiter():
+    with patch("app.integrations.redis.get_redis_client"):
+        assert isinstance(get_attempt_limiter(), AttemptLimiter)

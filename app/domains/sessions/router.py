@@ -14,7 +14,9 @@ from app.domains.sessions.schemas import (
 from app.domains.sessions.services import SessionService
 from app.domains.users.repositories import UserRepository
 from app.integrations.redis import (
+    AttemptLimiter,
     TokenRevocationStore,
+    get_attempt_limiter,
     get_token_revocation_store,
 )
 
@@ -27,9 +29,13 @@ TokenRevocationStoreDep = Annotated[
 ]
 
 
+AttemptLimiterDep = Annotated[AttemptLimiter, Depends(get_attempt_limiter)]
+
+
 def get_session_service(
     session: SessionDep,
     revocation_store: TokenRevocationStoreDep,
+    attempt_limiter: AttemptLimiterDep,
 ) -> SessionService:
     session_repo = SessionRepository(session)
     user_repo = UserRepository(session)
@@ -37,6 +43,7 @@ def get_session_service(
         session_repository=session_repo,
         user_repository=user_repo,
         token_revocation_store=revocation_store,
+        attempt_limiter=attempt_limiter,
     )
 
 
@@ -67,6 +74,10 @@ SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
         ),
         status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
             "Datos de entrada inválidos"
+        ),
+        status.HTTP_429_TOO_MANY_REQUESTS: problem_response_spec(
+            "Demasiados intentos fallidos para ese email (10 cada 15 minutos). "
+            "Cuenta el email escrito, exista o no."
         ),
     },
 )

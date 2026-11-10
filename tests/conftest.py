@@ -13,8 +13,10 @@ os.environ["EVENT_BUS_ENABLED"] = "false"
 from app.core.config import get_settings
 from app.core.database import get_session
 from app.domains.monitoring.models import *
+from app.domains.password_resets.models import *
 from app.domains.sessions.models import *
 from app.domains.users.models import *
+from app.integrations.redis import AttemptLimiter, get_attempt_limiter
 from app.main import app
 
 settings = get_settings()
@@ -73,15 +75,50 @@ def session_fixture() -> Generator[Session, None, None]:
         yield session
 
 
+class FakeCounterRedis:
+    """In-memory stand-in for the Redis calls AttemptLimiter makes (CI has no Redis)."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, int] = {}
+        self.ttls: dict[str, int] = {}
+
+    def incr(self, key: str) -> int:
+        self.values[key] = self.values.get(key, 0) + 1
+        return self.values[key]
+
+    def expire(self, key: str, seconds: int) -> bool:
+        self.ttls[key] = seconds
+        return True
+
+    def get(self, key: str) -> str | None:
+        value = self.values.get(key)
+        return None if value is None else str(value)
+
+    def delete(self, key: str) -> int:
+        self.ttls.pop(key, None)
+        return 1 if self.values.pop(key, None) is not None else 0
+
+
+@pytest.fixture(name="fake_redis")
+def fake_redis_fixture() -> FakeCounterRedis:
+    return FakeCounterRedis()
+
+
 @pytest.fixture(name="client")
-def client_fixture() -> Generator[TestClient, None, None]:
-    """Provide a decoupled TestClient where each HTTP request manages its own session lifecycle."""
+def client_fixture(
+    fake_redis: FakeCounterRedis,
+) -> Generator[TestClient, None, None]:
+    """Provide a decoupled TestClient where each HTTP request manages its own session lifecycle.
+
+    The attempt limiter runs on `fake_redis`, so no test talks to a real Redis.
+    """
 
     def get_session_override() -> Generator[Session, None, None]:
         with Session(test_engine) as session:
             yield session
 
     app.dependency_overrides[get_session] = get_session_override
+    app.dependency_overrides[get_attempt_limiter] = lambda: AttemptLimiter(fake_redis)
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.domains.sessions.models import UserSession
 
@@ -42,3 +42,24 @@ class SessionRepository:
         self.session.commit()
         self.session.refresh(user_session)
         return user_session
+
+    def revoke_all_for_user(self, user_id: uuid.UUID, now: datetime) -> list[str]:
+        """Mark every live session of the user revoked, WITHOUT committing.
+
+        The caller commits, so the revocation shares a transaction with whatever
+        else it changes (suspension, password reset). Returns the access-token jtis
+        of the sessions it revoked, for the Redis denylist.
+        """
+        sessions = self.session.exec(
+            select(UserSession).where(
+                col(UserSession.user_id) == user_id,
+                col(UserSession.is_revoked).is_(False),
+            )
+        ).all()
+        # Collect before the caller's commit: it expires every loaded attribute.
+        jtis = [s.access_token_jti for s in sessions]
+        for user_session in sessions:
+            user_session.is_revoked = True
+            user_session.revoked_at = now
+            self.session.add(user_session)
+        return jtis
