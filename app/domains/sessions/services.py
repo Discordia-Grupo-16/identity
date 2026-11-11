@@ -13,12 +13,16 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
+from app.domains.federated_identities.repositories import (
+    FederatedIdentityRepository,
+)
 from app.domains.mfa.repositories import MfaRepository
 from app.domains.mfa.services import consume_recovery_code, totp_step
 from app.domains.sessions.models import UserSession
 from app.domains.sessions.repositories import SessionRepository
 from app.domains.sessions.schemas import (
     AuthResult,
+    GoogleLoginRequest,
     LoginRequest,
     MfaChallenge,
     MfaLoginRequest,
@@ -29,11 +33,19 @@ from app.domains.sessions.schemas import (
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
 from app.domains.users.services import is_suspended
+from app.integrations.google import (
+    GoogleTokenVerifier,
+    GoogleUnavailableError,
+    InvalidGoogleTokenError,
+)
 from app.integrations.redis import (
     AttemptLimiter,
     MfaChallengeStore,
     TokenRevocationStore,
 )
+
+GOOGLE_PROVIDER = "google"
+NAME_MAX_LENGTH = 80
 
 LOGIN_FAILURES_ACTION = "login"
 LOGIN_MAX_FAILURES = 10
@@ -79,6 +91,23 @@ def _mfa_challenge_expired_error() -> ProblemException:
     )
 
 
+def _invalid_google_token_error() -> ProblemException:
+    return ProblemException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        title="Cuenta de Google no válida",
+        detail="No pudimos validar tu cuenta de Google. Probá de nuevo o ingresá con tu correo y contraseña.",
+    )
+
+
+def _google_unavailable_error() -> ProblemException:
+    # SCRUM-21 CA3: the client keeps the email and password form on screen.
+    return ProblemException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        title="Google no disponible",
+        detail="No pudimos conectar con Google. Ingresá con tu correo y contraseña.",
+    )
+
+
 class SessionService:
     def __init__(
         self,
@@ -88,6 +117,8 @@ class SessionService:
         attempt_limiter: AttemptLimiter | None = None,
         mfa_repository: MfaRepository | None = None,
         mfa_store: MfaChallengeStore | None = None,
+        google_verifier: GoogleTokenVerifier | None = None,
+        federated_repository: FederatedIdentityRepository | None = None,
     ):
         self.session_repository = session_repository
         self.user_repository = user_repository
@@ -95,6 +126,8 @@ class SessionService:
         self.attempt_limiter = attempt_limiter
         self.mfa_repository = mfa_repository
         self.mfa_store = mfa_store
+        self.google_verifier = google_verifier
+        self.federated_repository = federated_repository
 
     def create_session_for_user(self, user: User) -> AuthResult:
         auth_result, _ = self._create_session(user)
@@ -184,7 +217,12 @@ class SessionService:
         user = self.user_repository.get_by_email(normalized_email)
 
         # CA 2 & CA 3: Same generic error for both non-existent user and wrong password
-        if user is None or not verify_password(request.password, user.hashed_password):
+        # An account created with Google has no password: it fails like a wrong one.
+        if (
+            user is None
+            or user.hashed_password is None
+            or not verify_password(request.password, user.hashed_password)
+        ):
             if self.attempt_limiter is not None:
                 self.attempt_limiter.hit(
                     LOGIN_FAILURES_ACTION,
@@ -204,7 +242,10 @@ class SessionService:
         if is_suspended(user):
             raise _suspended_account_error()
 
-        # SCRUM-23 CA2: with 2FA on, the password alone does not open a session.
+        return self._second_factor_or_session(user)
+
+    def _second_factor_or_session(self, user: User) -> AuthResult | MfaChallenge:
+        # SCRUM-23 CA2: with 2FA on, the first factor alone does not open a session.
         if (
             self.mfa_repository is not None
             and self.mfa_store is not None
@@ -213,6 +254,48 @@ class SessionService:
             return MfaChallenge(mfaToken=self.mfa_store.create(user.id))
 
         return self._open_session(user)
+
+    def login_with_google(
+        self, request: GoogleLoginRequest
+    ) -> AuthResult | MfaChallenge:
+        """SCRUM-21: sign in (or up) with a Google ID token."""
+        if self.google_verifier is None or self.federated_repository is None:
+            raise RuntimeError("SessionService sin soporte de Google")
+        try:
+            profile = self.google_verifier.verify(request.idToken)
+        except GoogleUnavailableError:
+            raise _google_unavailable_error() from None
+        except InvalidGoogleTokenError:
+            raise _invalid_google_token_error() from None
+        # An unverified address proves nothing about who owns it, so it must
+        # neither create an account nor attach itself to an existing one.
+        if not profile.email_verified:
+            raise _invalid_google_token_error()
+
+        user: User | None = None
+        identity = self.federated_repository.get(GOOGLE_PROVIDER, profile.subject)
+        if identity is not None:
+            user = self.user_repository.get_by_id(identity.user_id)
+        if user is None:
+            email = profile.email.lower().strip()
+            # CA2: the same verified email links to the existing account.
+            user = self.user_repository.get_by_email(email)
+            if user is None:
+                # CA1: a new account, without a password.
+                name = (profile.name or email.split("@")[0]).strip()
+                user = self.user_repository.create_or_get_by_email(
+                    User(
+                        email=email,
+                        name=name[:NAME_MAX_LENGTH] or email[:NAME_MAX_LENGTH],
+                        hashed_password=None,
+                        role="user",
+                    )
+                )
+            self.federated_repository.link(GOOGLE_PROVIDER, profile.subject, user.id)
+
+        if is_suspended(user):
+            raise _suspended_account_error()
+        return self._second_factor_or_session(user)
 
     def _open_session(self, user: User) -> AuthResult:
         auth_result, user_session = self._create_session(user)

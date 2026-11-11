@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # SCRUM-23: Fernet key that encrypts the TOTP secrets. Needed to use 2FA; goes to SSM.
     MFA_ENCRYPTION_KEY: str = ""
 
+    # SCRUM-21: comma separated OAuth client ids (web, Android) a Google ID token may be for.
+    GOOGLE_CLIENT_IDS: str = ""
+
     EVENT_BUS_ENABLED: bool = True
     RABBITMQ_URL: str = "amqp://localhost:5672/"
 
@@ -46,6 +49,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def google_client_ids(self) -> list[str]:
+        return [c.strip() for c in self.GOOGLE_CLIENT_IDS.split(",") if c.strip()]
 
     @property
     def database_url(self) -> str:

@@ -10,6 +10,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class GoogleLoginRequest(BaseModel):
+    idToken: str = Field(min_length=1)
+
+
 class RefreshSessionRequest(BaseModel):
     refreshToken: str
 
@@ -47,6 +51,7 @@ class MfaLoginResponse(BaseModel):
 
 __all__ = [
     "AuthResult",
+    "GoogleLoginRequest",
     "LoginRequest",
     "MfaChallenge",
     "MfaLoginRequest",
