@@ -9,14 +9,22 @@ from sqlmodel import Session, SQLModel, create_engine, text
 # Tests never talk to RabbitMQ: the publisher is replaced per test (see tests/domains/admin/conftest.py).
 # Must run before any `app` import: Settings is cached the first time it is read.
 os.environ["EVENT_BUS_ENABLED"] = "false"
+# A throwaway Fernet key, so the TOTP secrets can be encrypted in tests.
+os.environ["MFA_ENCRYPTION_KEY"] = "dGVzdC1rZXktZm9yLXRlc3RzLW9ubHktMDEyMzQ1Njc="
 
 from app.core.config import get_settings
 from app.core.database import get_session
+from app.domains.mfa.models import *
 from app.domains.monitoring.models import *
 from app.domains.password_resets.models import *
 from app.domains.sessions.models import *
 from app.domains.users.models import *
-from app.integrations.redis import AttemptLimiter, get_attempt_limiter
+from app.integrations.redis import (
+    AttemptLimiter,
+    MfaChallengeStore,
+    get_attempt_limiter,
+    get_mfa_challenge_store,
+)
 from app.main import app
 
 settings = get_settings()
@@ -76,27 +84,36 @@ def session_fixture() -> Generator[Session, None, None]:
 
 
 class FakeCounterRedis:
-    """In-memory stand-in for the Redis calls AttemptLimiter makes (CI has no Redis)."""
+    """In-memory stand-in for the Redis calls the limiter and the MFA store make (CI has no Redis)."""
 
     def __init__(self) -> None:
-        self.values: dict[str, int] = {}
+        self.values: dict[str, str] = {}
         self.ttls: dict[str, int] = {}
 
     def incr(self, key: str) -> int:
-        self.values[key] = self.values.get(key, 0) + 1
-        return self.values[key]
+        self.values[key] = str(int(self.values.get(key, 0)) + 1)
+        return int(self.values[key])
 
     def expire(self, key: str, seconds: int) -> bool:
         self.ttls[key] = seconds
         return True
 
-    def get(self, key: str) -> str | None:
-        value = self.values.get(key)
-        return None if value is None else str(value)
+    def set(self, key: str, value: object, ex: int | None = None) -> bool:
+        self.values[key] = str(value)
+        if ex is not None:
+            self.ttls[key] = ex
+        return True
 
-    def delete(self, key: str) -> int:
-        self.ttls.pop(key, None)
-        return 1 if self.values.pop(key, None) is not None else 0
+    def get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+    def delete(self, *keys: str) -> int:
+        removed = 0
+        for key in keys:
+            self.ttls.pop(key, None)
+            if self.values.pop(key, None) is not None:
+                removed += 1
+        return removed
 
 
 @pytest.fixture(name="fake_redis")
@@ -119,6 +136,9 @@ def client_fixture(
 
     app.dependency_overrides[get_session] = get_session_override
     app.dependency_overrides[get_attempt_limiter] = lambda: AttemptLimiter(fake_redis)
+    app.dependency_overrides[get_mfa_challenge_store] = lambda: MfaChallengeStore(
+        fake_redis
+    )
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

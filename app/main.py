@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.core.error import setup_exception_handlers
 from app.core.logging import logger, setup_logging
 from app.domains.admin.router import router as admin_router
+from app.domains.mfa.router import router as mfa_router
 from app.domains.monitoring.router import router as monitoring_router
 from app.domains.password_resets.router import router as password_resets_router
 from app.domains.sessions.router import router as sessions_router
@@ -56,6 +57,7 @@ setup_exception_handlers(app)
 # Router registration
 app.include_router(monitoring_router)
 app.include_router(users_router)
+app.include_router(mfa_router)
 app.include_router(admin_router)
 app.include_router(sessions_router)
 app.include_router(password_resets_router)

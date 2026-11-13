@@ -1,5 +1,7 @@
 import hashlib
 import logging
+import secrets
+import uuid
 
 import redis
 
@@ -105,3 +107,74 @@ class AttemptLimiter:
 def get_attempt_limiter() -> AttemptLimiter:
     """FastAPI dependency provider for AttemptLimiter."""
     return AttemptLimiter()
+
+
+MFA_TOKEN_TTL_SECONDS = 5 * 60
+MFA_MAX_ATTEMPTS = 5
+# Longer than the 3 steps (90 s) a code stays acceptable, so the last step outlives replays.
+MFA_LAST_STEP_TTL_SECONDS = 120
+
+
+class MfaChallengeStore:
+    """The second step of a 2FA login (SCRUM-23), in Redis.
+
+    `mfa:<sha256(token)>` -> user id, 5 minutes, deleted when used. A counter
+    next to it allows 5 wrong codes per token. `mfa:last-step:<user id>` holds
+    the last TOTP step accepted, for the anti-replay. Unlike `AttemptLimiter`
+    this FAILS CLOSED: if Redis is down, nobody gets past the second factor.
+    """
+
+    def __init__(self, client: redis.Redis | None = None) -> None:
+        self.client = client if client is not None else get_redis_client()
+
+    @staticmethod
+    def _digest(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def create(self, user_id: uuid.UUID) -> str:
+        """Open a challenge and return the opaque token (32 random bytes)."""
+        token = secrets.token_urlsafe(32)
+        self.client.set(
+            f"mfa:{self._digest(token)}", str(user_id), ex=MFA_TOKEN_TTL_SECONDS
+        )
+        return token
+
+    def get_user_id(self, token: str) -> uuid.UUID | None:
+        value = self.client.get(f"mfa:{self._digest(token)}")
+        if value is None:
+            return None
+        try:
+            return uuid.UUID(str(value))
+        except ValueError:
+            return None
+
+    def register_failure(self, token: str) -> int:
+        """Count a wrong code. At the 5th the challenge is deleted. Returns the count."""
+        digest = self._digest(token)
+        attempts_key = f"mfa:attempts:{digest}"
+        attempts = int(self.client.incr(attempts_key))
+        if attempts == 1:
+            self.client.expire(attempts_key, MFA_TOKEN_TTL_SECONDS)
+        if attempts >= MFA_MAX_ATTEMPTS:
+            self.client.delete(f"mfa:{digest}", attempts_key)
+        return attempts
+
+    def consume(self, token: str) -> bool:
+        """Delete the challenge. False if it was already gone (used by someone else)."""
+        digest = self._digest(token)
+        self.client.delete(f"mfa:attempts:{digest}")
+        return int(self.client.delete(f"mfa:{digest}")) == 1
+
+    def last_step(self, user_id: uuid.UUID) -> int | None:
+        value = self.client.get(f"mfa:last-step:{user_id}")
+        return int(value) if value is not None else None
+
+    def mark_step(self, user_id: uuid.UUID, step: int) -> None:
+        self.client.set(
+            f"mfa:last-step:{user_id}", str(step), ex=MFA_LAST_STEP_TTL_SECONDS
+        )
+
+
+def get_mfa_challenge_store() -> MfaChallengeStore:
+    """FastAPI dependency provider for MfaChallengeStore."""
+    return MfaChallengeStore()
