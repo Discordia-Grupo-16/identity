@@ -11,6 +11,8 @@ from sqlmodel import Session, select
 from app.core.security import decode_access_token, verify_password
 from app.domains.users.models import User
 from app.domains.users.repositories import UserRepository
+from app.integrations.events import get_event_publisher
+from app.main import app
 
 
 def test_register_user_success_ca1(client: TestClient, session: Session) -> None:
@@ -749,3 +751,88 @@ def test_users_me_is_not_shadowed_by_public_profile_route(client: TestClient) ->
 
     assert response.status_code == 200
     assert response.json()["data"]["email"] == "viewer@example.com"
+
+
+class _RecordingPublisher:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict, str | None]] = []
+
+    def publish(self, event_type: str, data: dict, correlation_id: str | None) -> None:
+        self.events.append((event_type, data, correlation_id))
+
+
+@pytest.fixture
+def publisher(client: TestClient) -> _RecordingPublisher:
+    # `client` clears dependency_overrides on teardown, so there is no cleanup here.
+    recorder = _RecordingPublisher()
+    app.dependency_overrides[get_event_publisher] = lambda: recorder
+    return recorder
+
+
+def test_update_profile_publishes_profile_updated_with_only_the_user_id(
+    client: TestClient, publisher: _RecordingPublisher
+) -> None:
+    user_id = _register_user(client)
+    correlation_id = str(uuid.uuid4())
+
+    response = client.patch(
+        "/users/me",
+        headers={"X-User-Id": str(user_id), "X-Correlation-Id": correlation_id},
+        json={"name": "Updated User", "bio": "New bio."},
+    )
+
+    assert response.status_code == 200
+    assert publisher.events == [
+        ("identity.user.profile-updated", {"userId": str(user_id)}, correlation_id)
+    ]
+
+
+def test_update_profile_with_invalid_body_publishes_nothing(
+    client: TestClient, publisher: _RecordingPublisher
+) -> None:
+    user_id = _register_user(client)
+
+    response = client.patch(
+        "/users/me",
+        headers={"X-User-Id": str(user_id)},
+        json={"name": "", "bio": "x"},
+    )
+
+    assert response.status_code == 422
+    assert publisher.events == []
+
+
+def test_update_avatar_publishes_profile_updated(
+    client: TestClient, publisher: _RecordingPublisher
+) -> None:
+    user_id = _register_user(client)
+
+    with patch("app.domains.users.services.cloudinary.uploader.upload") as mock_upload:
+        mock_upload.return_value = {
+            "secure_url": "https://res.cloudinary.com/demo/image/upload/v1/a.png"
+        }
+        response = client.put(
+            "/users/me/avatar",
+            headers={"X-User-Id": str(user_id)},
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
+
+    assert response.status_code == 200
+    assert publisher.events == [
+        ("identity.user.profile-updated", {"userId": str(user_id)}, None)
+    ]
+
+
+def test_failed_avatar_upload_publishes_nothing(
+    client: TestClient, publisher: _RecordingPublisher
+) -> None:
+    user_id = _register_user(client)
+
+    response = client.put(
+        "/users/me/avatar",
+        headers={"X-User-Id": str(user_id)},
+        files={"file": ("avatar.gif", b"fake gif content", "image/gif")},
+    )
+
+    assert response.status_code == 422
+    assert publisher.events == []
