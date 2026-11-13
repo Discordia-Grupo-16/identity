@@ -31,7 +31,7 @@ def _service(users: list[User]) -> UserService:
         (u for u in users if u.id == user_id), None
     )
     repository.get_by_ids.side_effect = lambda ids: [u for u in users if u.id in ids]
-    return UserService(repository)
+    return UserService(repository, MagicMock())
 
 
 def _suspended_user(name: str = "Ana") -> User:

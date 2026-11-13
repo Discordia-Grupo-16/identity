@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 PRODUCER = "identity"
 USER_SUSPENDED = "identity.user.suspended"
 USER_REACTIVATED = "identity.user.reactivated"
+# Hyphen, not underscore: a Go consumer could not bind the other spelling (eventos.md).
+USER_PROFILE_UPDATED = "identity.user.profile-updated"
 
 
 class EventPublisher(Protocol):

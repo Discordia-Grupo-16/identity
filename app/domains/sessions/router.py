@@ -5,16 +5,23 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.database import SessionDep
 from app.core.error import ProblemException, problem_response_spec
+from app.domains.mfa.repositories import MfaRepository
 from app.domains.sessions.repositories import SessionRepository
 from app.domains.sessions.schemas import (
     LoginRequest,
+    MfaLoginRequest,
+    MfaLoginResponse,
     RefreshSessionRequest,
     SessionResponse,
 )
 from app.domains.sessions.services import SessionService
 from app.domains.users.repositories import UserRepository
 from app.integrations.redis import (
+    AttemptLimiter,
+    MfaChallengeStore,
     TokenRevocationStore,
+    get_attempt_limiter,
+    get_mfa_challenge_store,
     get_token_revocation_store,
 )
 
@@ -27,9 +34,15 @@ TokenRevocationStoreDep = Annotated[
 ]
 
 
+AttemptLimiterDep = Annotated[AttemptLimiter, Depends(get_attempt_limiter)]
+MfaChallengeStoreDep = Annotated[MfaChallengeStore, Depends(get_mfa_challenge_store)]
+
+
 def get_session_service(
     session: SessionDep,
     revocation_store: TokenRevocationStoreDep,
+    attempt_limiter: AttemptLimiterDep,
+    mfa_store: MfaChallengeStoreDep,
 ) -> SessionService:
     session_repo = SessionRepository(session)
     user_repo = UserRepository(session)
@@ -37,6 +50,9 @@ def get_session_service(
         session_repository=session_repo,
         user_repository=user_repo,
         token_revocation_store=revocation_store,
+        attempt_limiter=attempt_limiter,
+        mfa_repository=MfaRepository(session),
+        mfa_store=mfa_store,
     )
 
 
@@ -56,7 +72,10 @@ SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
     ),
     responses={
         status.HTTP_200_OK: {
-            "description": "Login exitoso. Devuelve access y refresh token.",
+            "description": (
+                "Login exitoso. Devuelve access y refresh token; si la cuenta "
+                "tiene 2FA devuelve `mfaRequired` y `mfaToken` (SCRUM-23)."
+            ),
         },
         status.HTTP_401_UNAUTHORIZED: problem_response_spec(
             "Credenciales inválidas (email no registrado o contraseña incorrecta). "
@@ -68,6 +87,10 @@ SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
         status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
             "Datos de entrada inválidos"
         ),
+        status.HTTP_429_TOO_MANY_REQUESTS: problem_response_spec(
+            "Demasiados intentos fallidos para ese email (10 cada 15 minutos). "
+            "Cuenta el email escrito, exista o no."
+        ),
     },
 )
 def login(
@@ -76,6 +99,40 @@ def login(
 ) -> SessionResponse:
     auth_result = service.login(body)
     return SessionResponse(data=auth_result)
+
+
+@router.post(
+    "/mfa",
+    response_model=MfaLoginResponse,
+    response_model_exclude_unset=True,
+    status_code=status.HTTP_200_OK,
+    operation_id="verifyMfaLogin",
+    summary="Completar el login con el segundo factor",
+    description=(
+        "SCRUM-23 CA2, CA3 y CA4. Recibe el `mfaToken` de `POST /sessions` y "
+        "un código TOTP o un código de recuperación (exactamente uno). El token "
+        "vence a los 5 minutos y admite 5 intentos. Con un código de "
+        "recuperación suma `recoveryCodesRemaining`."
+    ),
+    responses={
+        status.HTTP_401_UNAUTHORIZED: problem_response_spec(
+            "Código incorrecto, o `mfaToken` vencido, usado o agotado. El `detail` "
+            "distingue 'El código no es válido.' de 'La verificación venció...'."
+        ),
+        status.HTTP_403_FORBIDDEN: problem_response_spec(
+            "La cuenta fue suspendida después del primer paso."
+        ),
+        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "Falta el `mfaToken`, o no viene exactamente uno de `code` y "
+            "`recoveryCode`, o alguno tiene mal el formato."
+        ),
+    },
+)
+def verify_mfa_login(
+    body: MfaLoginRequest,
+    service: SessionServiceDep,
+) -> MfaLoginResponse:
+    return MfaLoginResponse(data=service.verify_mfa(body))
 
 
 @router.delete(

@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     CLOUDINARY_CLOUD_NAME: str
     CLOUDINARY_API_KEY: str
     CLOUDINARY_API_SECRET: str
+
+    EMAIL_PROVIDER: str = "console"
+    EMAIL_API_KEY: str = ""
+    EMAIL_FROM: str = ""
+    PASSWORD_RESET_URL: str = "http://localhost:5173/reset-password"
+
+    # SCRUM-23: Fernet key that encrypts the TOTP secrets. Needed to use 2FA; goes to SSM.
+    MFA_ENCRYPTION_KEY: str = ""
+
     EVENT_BUS_ENABLED: bool = True
     RABBITMQ_URL: str = "amqp://localhost:5672/"
 
