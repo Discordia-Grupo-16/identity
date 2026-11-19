@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 
 from app.core.database import SessionDep
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_correlation_id, get_current_user
 from app.core.error import ProblemException, problem_response_spec
 from app.domains.users.repositories import UserRepository
 from app.domains.users.schemas import (
@@ -16,17 +16,22 @@ from app.domains.users.schemas import (
     UserUpdateRequest,
 )
 from app.domains.users.services import UserService, user_to_user_response
+from app.integrations.events import EventPublisher, get_event_publisher
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
 
-def get_user_service(session: SessionDep) -> UserService:
+def get_user_service(
+    session: SessionDep,
+    publisher: Annotated[EventPublisher, Depends(get_event_publisher)],
+) -> UserService:
     repository = UserRepository(session)
-    return UserService(repository)
+    return UserService(repository, publisher)
 
 
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 CurrentUserDep = Annotated[uuid.UUID, Depends(get_current_user)]
+CorrelationIdDep = Annotated[str | None, Depends(get_correlation_id)]
 AvatarFile = Annotated[UploadFile, File(...)]
 
 MAX_BATCH_IDS = 100
@@ -77,8 +82,9 @@ def update_profile(
     body: UserUpdateRequest,
     service: UserServiceDep,
     current_user: CurrentUserDep,
+    correlation_id: CorrelationIdDep,
 ) -> UserResponseWrapper:
-    user = service.update_user(current_user, body)
+    user = service.update_user(current_user, body, correlation_id)
     return UserResponseWrapper(data=user)
 
 
@@ -102,8 +108,9 @@ async def update_profile_avatar(
     service: UserServiceDep,
     file: AvatarFile,
     current_user: CurrentUserDep,
+    correlation_id: CorrelationIdDep,
 ) -> UserResponseWrapper:
-    user = await service.update_profile_avatar(current_user, file)
+    user = await service.update_profile_avatar(current_user, file, correlation_id)
     return UserResponseWrapper(data=user)
 
 
