@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.domains.users.models import User
@@ -58,6 +59,20 @@ class UserRepository:
     def create(self, user: User) -> User:
         self.session.add(user)
         self.session.commit()
+        self.session.refresh(user)
+        return user
+
+    def create_or_get_by_email(self, user: User) -> User:
+        """Create `user`; if a parallel request took the email first, return that account."""
+        self.session.add(user)
+        try:
+            self.session.commit()
+        except IntegrityError:
+            self.session.rollback()
+            existing = self.get_by_email(user.email)
+            if existing is None:
+                raise
+            return existing
         self.session.refresh(user)
         return user
 

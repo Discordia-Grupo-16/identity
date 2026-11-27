@@ -46,6 +46,7 @@ Límites por cuenta, en Redis (`ratelimit:<acción>:<sha256 del email>`; si Redi
 | Variable | Descripción | Obligatorio |
 |---|---|---|
 | `MFA_ENCRYPTION_KEY` | Clave Fernet que cifra los secretos TOTP. En producción va en SSM (ADR-0007) y no se cambia mientras haya cuentas con 2FA: los secretos guardados dejarían de poder leerse. Sin ella, los endpoints de `/users/me/mfa` fallan | Para usar 2FA |
+| `GOOGLE_CLIENT_IDS` | Client ids de OAuth (web y Android) separados por coma, para los que se acepta un ID token de Google (`POST /sessions/google`). Vacía, el login con Google responde `503`. No es un secreto | Para el login con Google |
 
 Para generar una:
 

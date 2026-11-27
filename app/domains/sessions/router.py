@@ -5,9 +5,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.database import SessionDep
 from app.core.error import ProblemException, problem_response_spec
+from app.domains.federated_identities.repositories import (
+    FederatedIdentityRepository,
+)
 from app.domains.mfa.repositories import MfaRepository
 from app.domains.sessions.repositories import SessionRepository
 from app.domains.sessions.schemas import (
+    GoogleLoginRequest,
     LoginRequest,
     MfaLoginRequest,
     MfaLoginResponse,
@@ -16,6 +20,7 @@ from app.domains.sessions.schemas import (
 )
 from app.domains.sessions.services import SessionService
 from app.domains.users.repositories import UserRepository
+from app.integrations.google import GoogleTokenVerifier, get_google_verifier
 from app.integrations.redis import (
     AttemptLimiter,
     MfaChallengeStore,
@@ -36,6 +41,7 @@ TokenRevocationStoreDep = Annotated[
 
 AttemptLimiterDep = Annotated[AttemptLimiter, Depends(get_attempt_limiter)]
 MfaChallengeStoreDep = Annotated[MfaChallengeStore, Depends(get_mfa_challenge_store)]
+GoogleVerifierDep = Annotated[GoogleTokenVerifier, Depends(get_google_verifier)]
 
 
 def get_session_service(
@@ -43,6 +49,7 @@ def get_session_service(
     revocation_store: TokenRevocationStoreDep,
     attempt_limiter: AttemptLimiterDep,
     mfa_store: MfaChallengeStoreDep,
+    google_verifier: GoogleVerifierDep,
 ) -> SessionService:
     session_repo = SessionRepository(session)
     user_repo = UserRepository(session)
@@ -53,6 +60,8 @@ def get_session_service(
         attempt_limiter=attempt_limiter,
         mfa_repository=MfaRepository(session),
         mfa_store=mfa_store,
+        google_verifier=google_verifier,
+        federated_repository=FederatedIdentityRepository(session),
     )
 
 
@@ -99,6 +108,41 @@ def login(
 ) -> SessionResponse:
     auth_result = service.login(body)
     return SessionResponse(data=auth_result)
+
+
+@router.post(
+    "/google",
+    response_model=SessionResponse,
+    status_code=status.HTTP_200_OK,
+    operation_id="loginWithGoogle",
+    summary="Iniciar sesión con Google",
+    description=(
+        "SCRUM-21 CA1, CA2 y CA3. Verifica el ID token de Google (firma, `iss`, "
+        "`exp`, `aud` y `email_verified`). Busca la cuenta por el `sub`, luego "
+        "por email verificado (la vincula) y si no existe la crea sin contraseña. "
+        "Si la cuenta tiene 2FA responde `mfaRequired`, igual que `POST /sessions`."
+    ),
+    responses={
+        status.HTTP_200_OK: {
+            "description": "Login exitoso (o `mfaRequired` si la cuenta tiene 2FA).",
+        },
+        status.HTTP_401_UNAUTHORIZED: problem_response_spec(
+            "ID token inválido, vencido, de otra audiencia o con el email sin verificar."
+        ),
+        status.HTTP_403_FORBIDDEN: problem_response_spec("La cuenta está suspendida."),
+        status.HTTP_422_UNPROCESSABLE_ENTITY: problem_response_spec(
+            "Falta el `idToken`."
+        ),
+        status.HTTP_503_SERVICE_UNAVAILABLE: problem_response_spec(
+            "No se pudo contactar a Google (CA3): el cliente ofrece el login con correo y contraseña."
+        ),
+    },
+)
+def login_with_google(
+    body: GoogleLoginRequest,
+    service: SessionServiceDep,
+) -> SessionResponse:
+    return SessionResponse(data=service.login_with_google(body))
 
 
 @router.post(

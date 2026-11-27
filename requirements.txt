@@ -15,3 +15,5 @@ cloudinary>=1.46.2
 discordia-pubsub @ git+https://github.com/Discordia-Grupo-16/pubsub@v0.2.0#subdirectory=python
 pyotp==2.10.0
 cryptography==50.0.2
+google-auth==2.62.2
+requests==2.34.2
