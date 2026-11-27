@@ -282,11 +282,11 @@ class SessionService:
             user = self.user_repository.get_by_email(email)
             if user is None:
                 # CA1: a new account, without a password.
-                name = (profile.name or email.split("@")[0]).strip()
+                name = (profile.name or "").strip() or email.split("@")[0]
                 user = self.user_repository.create_or_get_by_email(
                     User(
                         email=email,
-                        name=name[:NAME_MAX_LENGTH] or email[:NAME_MAX_LENGTH],
+                        name=name[:NAME_MAX_LENGTH],
                         hashed_password=None,
                         role="user",
                     )

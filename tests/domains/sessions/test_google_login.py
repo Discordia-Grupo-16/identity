@@ -129,6 +129,10 @@ def test_the_account_name_falls_back_to_the_email_and_fits_the_limit(
     google.result = GoogleProfile("sub-3", "largo@example.com", True, "N" * 200)
     assert len(login_google(client).json()["data"]["user"]["name"]) == 80
 
+    # A blank name must not leave the full email as the public name.
+    google.result = GoogleProfile("sub-4", "en.blanco@example.com", True, "   ")
+    assert login_google(client).json()["data"]["user"]["name"] == "en.blanco"
+
 
 def test_the_second_google_login_reuses_the_account(
     client: TestClient, session: Session, google: FakeGoogleVerifier
