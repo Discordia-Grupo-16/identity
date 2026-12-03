@@ -65,6 +65,8 @@ class IncidentService:
                 title="Incidente no encontrado",
                 detail="El incidente con el ID especificado no fue encontrado",
             )
+        if incident.resolved:
+            return incident_to_incident_response(incident)
         incident.resolved = True
         incident.resolved_at = datetime.now(timezone.utc)
         incident = self.repository.update_incident(incident)

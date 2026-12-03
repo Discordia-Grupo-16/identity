@@ -67,6 +67,26 @@ def test_service_resolves_incident_and_publishes(service, repository, publisher)
     )
 
 
+def test_service_resolving_already_resolved_incident_is_idempotent(
+    service, repository, publisher
+):
+    resolved_at = Incident(title="Title", description="Description").created_at
+    incident = Incident(
+        title="Title",
+        description="Description",
+        resolved=True,
+        resolved_at=resolved_at,
+    )
+    repository.get_incident.return_value = incident
+
+    result = service.resolve_incident(incident.id, "corr")
+
+    assert result.resolved is True
+    assert result.resolved_at == resolved_at
+    repository.update_incident.assert_not_called()
+    publisher.publish.assert_not_called()
+
+
 def test_service_resolve_unknown_incident_raises_not_found(
     service, repository, publisher
 ):
