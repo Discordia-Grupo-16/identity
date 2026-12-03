@@ -1,10 +1,13 @@
 import uuid
 
+from sqlalchemy import func
+from sqlmodel import Session, col, select
+
 from app.domains.incidents.models import Incident
 
 
 class IncidentRepository:
-    def __init__(self, session):
+    def __init__(self, session: Session):
         self.session = session
 
     def create_incident(self, incident: Incident):
@@ -17,10 +20,10 @@ class IncidentRepository:
         return self.session.get(Incident, incident_id)
 
     def count_incidents(self, resolved: bool | None = None) -> int:
-        query = self.session.query(Incident)
+        statement = select(func.count()).select_from(Incident)
         if resolved is not None:
-            query = query.filter(Incident.resolved == resolved)
-        return query.count()
+            statement = statement.where(col(Incident.resolved) == resolved)
+        return int(self.session.exec(statement).one())
 
     def list_incidents(
         self,
@@ -28,17 +31,17 @@ class IncidentRepository:
         offset: int = 0,
         resolved: bool | None = None,
     ) -> list[Incident]:
-        query = self.session.query(Incident)
-
+        statement = select(Incident)
         if resolved is not None:
-            query = query.filter(Incident.resolved == resolved)
-
-        return (
-            query.order_by(Incident.created_at.desc(), Incident.id.desc())
+            statement = statement.where(col(Incident.resolved) == resolved)
+        statement = (
+            statement.order_by(
+                col(Incident.created_at).desc(), col(Incident.id).desc()
+            )
             .offset(offset)
             .limit(limit)
-            .all()
         )
+        return list(self.session.exec(statement).all())
 
     def update_incident(self, incident):
         self.session.commit()
