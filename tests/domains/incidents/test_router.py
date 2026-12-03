@@ -100,6 +100,20 @@ def test_create_incident_rejects_invalid_body(client: TestClient, payload: dict)
     assert response.headers["content-type"] == "application/problem+json"
 
 
+@pytest.mark.parametrize(
+    "field,length",
+    [("title", 51), ("description", 241)],
+)
+def test_create_incident_rejects_text_over_column_limit(
+    client: TestClient, field: str, length: int
+):
+    payload = make_request().model_dump(mode="json")
+    payload[field] = "x" * length
+    response = client.post("/incidents", json=payload, headers=STAFF_HEADERS)
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+
+
 def test_create_incident_rejects_invalid_user_id(client: TestClient):
     response = client.post(
         "/incidents",

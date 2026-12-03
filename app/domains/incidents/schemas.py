@@ -1,14 +1,14 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.domains.incidents.models import IncidentType
 
 
 class CreateIncidentRequest(BaseModel):
-    title: str
-    description: str
+    title: str = Field(min_length=1, max_length=50)
+    description: str = Field(min_length=1, max_length=240)
     affected_services: list[str]
     type: IncidentType
 
