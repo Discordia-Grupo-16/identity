@@ -35,9 +35,7 @@ class IncidentRepository:
         if resolved is not None:
             statement = statement.where(col(Incident.resolved) == resolved)
         statement = (
-            statement.order_by(
-                col(Incident.created_at).desc(), col(Incident.id).desc()
-            )
+            statement.order_by(col(Incident.created_at).desc(), col(Incident.id).desc())
             .offset(offset)
             .limit(limit)
         )
