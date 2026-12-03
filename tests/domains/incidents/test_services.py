@@ -35,7 +35,7 @@ def test_service_creates_and_publishes_incident(service, repository, publisher):
     assert result.title == saved.title
     assert result.id == saved.id
     assert created.created_by == user_id
-    assert created.affected_services == ["api", "web"]
+    assert created.affected_services == ["identity", "community"]
     publisher.publish.assert_called_once_with(
         event_type="identity.incident.created",
         data={"incident_id": saved.id},

@@ -55,7 +55,7 @@ def test_create_incident_as_staff_returns_created_resource(client: TestClient):
     body = response.json()["data"]
     assert body["title"] == "API latency"
     assert body["description"] == "Elevated response times"
-    assert body["affected_services"] == ["api", "web"]
+    assert body["affected_services"] == ["identity", "community"]
     assert body["type"] == "degraded"
     assert body["resolved"] is False
     assert body["resolved_at"] is None
@@ -90,6 +90,12 @@ def test_create_incident_requires_staff(client: TestClient, role: str | None):
             "title": "Title",
             "description": "Description",
             "affected_services": "api",
+            "type": "info",
+        },
+        {
+            "title": "Title",
+            "description": "Description",
+            "affected_services": ["web"],
             "type": "info",
         },
     ],
