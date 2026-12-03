@@ -13,6 +13,7 @@ from app.domains.incidents.router import (
 from tests.domains.incidents.factories import make_request
 
 STAFF_HEADERS = {"X-User-Id": str(uuid.uuid4()), "X-User-Role": "staff"}
+USER_HEADERS = {"X-User-Id": str(uuid.uuid4())}
 
 
 def add_incident(
@@ -174,11 +175,22 @@ def test_list_incidents_returns_only_unresolved_to_users(
     add_incident(
         session, "Resolved", created_at=now - timedelta(seconds=1), resolved=True
     )
-    response = client.get("/incidents")
+    response = client.get("/incidents", headers=USER_HEADERS)
     assert response.status_code == 200
     body = response.json()
     assert [item["id"] for item in body["data"]] == [str(opened.id)]
     assert body["meta"] == {"limit": 20, "offset": 0, "total": 1}
+
+
+@pytest.mark.parametrize(
+    "headers,expected_status",
+    [({}, 422), ({"X-User-Id": "not-a-uuid"}, 401)],
+)
+def test_list_incidents_requires_valid_user_identity(
+    client: TestClient, headers: dict, expected_status: int
+):
+    response = client.get("/incidents", headers=headers)
+    assert response.status_code == expected_status
 
 
 def test_list_incidents_admin_returns_open_and_resolved(
@@ -207,7 +219,8 @@ def test_list_incidents_admin_requires_staff(client: TestClient, role: str | Non
 
 
 @pytest.mark.parametrize(
-    "path, headers", [("/incidents", {}), ("/incidents/admin", STAFF_HEADERS)]
+    "path, headers",
+    [("/incidents", USER_HEADERS), ("/incidents/admin", STAFF_HEADERS)],
 )
 def test_list_incidents_honors_limit_and_offset(
     client: TestClient, session: Session, path: str, headers: dict
@@ -237,7 +250,8 @@ def test_list_incidents_honors_limit_and_offset(
     [{"limit": 0}, {"limit": 101}, {"offset": -1}, {"limit": "abc"}, {"offset": "abc"}],
 )
 @pytest.mark.parametrize(
-    "path, headers", [("/incidents", {}), ("/incidents/admin", STAFF_HEADERS)]
+    "path, headers",
+    [("/incidents", USER_HEADERS), ("/incidents/admin", STAFF_HEADERS)],
 )
 def test_list_incidents_rejects_invalid_pagination(
     client: TestClient, params, path, headers
