@@ -22,7 +22,7 @@ def add_incident(
     incident = Incident(
         title=title,
         description=f"Description for {title}",
-        affected_services=["api"],
+        affected_services=["identity"],
         type="degraded",
         created_at=created_at,
         resolved=resolved,
