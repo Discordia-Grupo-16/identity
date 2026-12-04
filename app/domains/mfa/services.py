@@ -167,6 +167,11 @@ class MfaService:
                 title="Demasiados intentos",
                 detail="Demasiados intentos. Probá de nuevo en unos minutos.",
             )
+        if user.hashed_password is None:
+            # Created with Google: there is no password to confirm with.
+            raise _conflict(
+                "Tu cuenta no tiene contraseña. Creá una desde el recupero de contraseña para desactivar el 2FA."
+            )
         if not verify_password(password, user.hashed_password):
             if self.attempt_limiter is not None:
                 self.attempt_limiter.hit(

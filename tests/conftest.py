@@ -14,6 +14,8 @@ os.environ["MFA_ENCRYPTION_KEY"] = "dGVzdC1rZXktZm9yLXRlc3RzLW9ubHktMDEyMzQ1Njc=
 
 from app.core.config import get_settings
 from app.core.database import get_session
+from app.domains.federated_identities.models import *
+from app.domains.incidents.models import *
 from app.domains.mfa.models import *
 from app.domains.monitoring.models import *
 from app.domains.password_resets.models import *
